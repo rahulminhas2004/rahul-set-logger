@@ -1,8 +1,33 @@
-var CACHE = "rahul-set-logger-v1";
-var ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg"];
-self.addEventListener("install", function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASSETS); }).then(function () { return self.skipWaiting(); })); });
-self.addEventListener("activate", function (e) { e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); })); });
-self.addEventListener("fetch", function (e) {
-  if (e.request.method !== "GET") return;
-  e.respondWith(fetch(e.request).then(function (r) { var copy = r.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, copy); }); return r; }).catch(function () { return caches.match(e.request).then(function (m) { return m || caches.match("./index.html"); }); }));
+// Bump the version when changing any shell asset. Install the whole bundle
+// together so a cold offline launch always has both the page and its script.
+const PREFIX = "rahul-set-logger-";
+const CACHE = PREFIX + "v2";
+const ASSETS = ["./index.html", "./app.js", "./manifest.json", "./icon.svg"];
+const root = self.registration.scope;
+const files = new Set(ASSETS.map(path => new URL(path, root).href));
+
+self.addEventListener("install", event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(ASSETS.map(path => new Request(new URL(path, root), {cache:"reload"})));
+    await self.skipWaiting();
+  })());
+});
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    await Promise.all(names.filter(name => name.startsWith(PREFIX) && name !== CACHE)
+      .map(name => caches.delete(name)));
+    await self.clients.claim();
+  })());
+});
+self.addEventListener("fetch", event => {
+  if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  url.search = "";
+  const asset = url.href === root ? new URL("./index.html", root).href : url.href;
+  if (!files.has(asset)) return;
+  event.respondWith(caches.open(CACHE).then(async cache =>
+    (await cache.match(asset)) || fetch(event.request)
+  ));
 });
