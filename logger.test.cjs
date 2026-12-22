@@ -8,13 +8,14 @@ const { chromium } = require("playwright");
 const key = "rahul_set_logger_v1";
 let server, browser, url;
 before(async () => {
-  const types = {html:"text/html", js:"text/javascript", svg:"image/svg+xml", json:"application/json"};
+  const types = {html:"text/html", js:"text/javascript", svg:"image/svg+xml", json:"application/json", png:"image/png"};
   server = http.createServer((req, res) => {
     const name = req.url === "/" ? "index.html" : req.url.slice(1);
-    if (!/^(index\.html|app\.js|sw\.js|manifest\.json|icon\.svg)$/.test(name)) {
+    if (!/^(index\.html|app\.js|sw\.js|manifest\.json|icon\.svg|icon-(180|192|512)\.png)$/.test(name)) {
       return res.writeHead(404).end();
     }
-    res.setHeader("Content-Type", types[name.split(".").pop()]+"; charset=utf-8");
+    const ext = name.split(".").pop();
+    res.setHeader("Content-Type", types[ext] + (ext === "png" ? "" : "; charset=utf-8"));
     res.end(fs.readFileSync(__dirname + "/" + name));
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -288,3 +289,328 @@ check("damaged log can be downloaded and a valid backup restored explicitly",asy
   assert.deepEqual(await read(p),original);
   assert.equal(await p.isVisible("#storageAlert"),false);
 });
+
+// ---------- Regression tests for audit flaws & redesign ----------
+
+check("forgetting Finish overnight, pre-filling early, and next-day reticks keep accurate workout time", async p => {
+  // 1a: Forgetting Finish overnight turns 50 min into 50 min, not 14:00:00
+  const day1 = Date.parse("2026-03-01T18:00:00Z");
+  await p.clock.setFixedTime(day1);
+  await log(p, "10", "70", 0);
+  await p.clock.setFixedTime(day1 + 25 * 60 * 1000);
+  await log(p, "10", "70", 1);
+  await p.clock.setFixedTime(day1 + 50 * 60 * 1000);
+  await log(p, "10", "70", 2);
+  // Save 14 hours later without ever tapping Finish
+  await p.clock.setFixedTime(day1 + 14 * 60 * 60 * 1000);
+  await tab(p, "summary");
+  assert.equal(await p.innerText("#elapsedV"), "50:00");
+  await p.click("#saveHist");
+  assert.equal((await read(p)).history[0].totals.elapsedSec, 3000);
+
+  // 1b: Typing a weight 2 days early doesn't start the workout clock
+  await tab(p, "workout");
+  await p.selectOption("#weekSel", "2");
+  await row(p, 0).locator('[data-f="weight"]').fill("70");
+  await p.clock.setFixedTime(day1 + 62 * 60 * 60 * 1000);
+  await log(p, "8", "70", 0);
+  await p.clock.setFixedTime(day1 + 62 * 60 * 60 * 1000 + 40 * 60 * 1000);
+  await log(p, "8", "70", 1);
+  await tab(p, "summary");
+  assert.equal(await p.innerText("#elapsedV"), "40:00");
+
+  // 1c: Unticking & reticking a set 15 hours later doesn't corrupt duration or avg rest
+  await tab(p, "workout");
+  await p.selectOption("#weekSel", "3");
+  const t3 = Date.parse("2026-03-05T10:00:00Z");
+  await p.clock.setFixedTime(t3);
+  await log(p, "10", "60", 0);
+  await p.clock.setFixedTime(t3 + 90 * 1000);
+  await log(p, "10", "60", 1);
+  await p.clock.setFixedTime(t3 + 180 * 1000);
+  await log(p, "10", "60", 2);
+  await p.clock.setFixedTime(t3 + 15 * 60 * 60 * 1000);
+  await row(p, 1).locator(".chk").click();
+  await p.waitForTimeout(320);
+  await row(p, 1).locator(".chk").click();
+  await tab(p, "summary");
+  assert.equal(await p.innerText("#elapsedV"), "3:00");
+  await p.click("#saveHist");
+  const saved3 = (await read(p)).history.find(h => h.week === "3");
+  assert.equal(saved3.totals.elapsedSec, 180);
+  assert.equal(saved3.totals.avgRest, 180);
+});
+
+check("clearing and redoing a session on the same day keeps the earlier saved History entry", async p => {
+  await log(p, "10", "60", 0);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+  assert.equal((await read(p)).history.length, 1);
+
+  await tab(p, "workout");
+  await p.click("#clearBtn");
+  await p.click("#clearYes");
+  await log(p, "8", "80", 0);
+  await p.click("#finishBtn");
+  assert.equal(await p.innerText("#saveHist"), "Save session to History");
+  await p.click("#saveHist");
+  const hist = (await read(p)).history;
+  assert.equal(hist.length, 2);
+  assert.deepEqual(hist.map(h => h.totals.volume).sort((a,b) => a - b), [600, 640]);
+});
+
+check("meals ticked after saving update History and rest-day meals stay viewable the next day", async p => {
+  await p.clock.setFixedTime(new Date("2026-04-01T18:00:00Z"));
+  await tab(p, "meals");
+  await p.locator(".mchk").nth(0).click();
+  await tab(p, "workout");
+  await log(p, "10", "50", 0);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+  assert.match(await p.innerText(".hitem .meta"), /meals 1\/4/);
+
+  // Tick dinner at 8 pm after workout was saved
+  await tab(p, "meals");
+  await p.locator(".mchk").nth(3).click();
+  await tab(p, "history");
+  assert.match(await p.innerText(".hitem .meta"), /meals 2\/4/);
+  assert.equal((await read(p)).history[0].meals.dinner.eaten, true);
+
+  // Rest day meals on April 2, viewed on April 3
+  await p.clock.setFixedTime(new Date("2026-04-02T12:00:00Z"));
+  await p.reload();
+  await tab(p, "meals");
+  await p.locator(".mchk").nth(1).click();
+  await p.locator("textarea").nth(1).fill("Rest day chicken bowl");
+
+  await p.clock.setFixedTime(new Date("2026-04-03T12:00:00Z"));
+  await p.reload();
+  await tab(p, "history");
+  assert.match(await p.innerText("#app"), /Rest-day meals/i);
+  await p.locator('[data-act="openmeal"]').first().click();
+  assert.equal(await p.locator(".meal.done").count(), 1);
+  assert.equal(await p.locator("textarea").nth(1).inputValue(), "Rest day chicken bowl");
+});
+
+check("Last note excludes the current saved session and sorts chronologically instead of by edit time", async p => {
+  await p.clock.setFixedTime(new Date("2026-04-01T10:00:00Z"));
+  await log(p, "10", "60", 0);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+
+  // Staying on Week 1 Tue should NOT show Week 1 Tue as its own Last note
+  await tab(p, "workout");
+  assert.equal(await p.locator(".ex").first().locator(".note.hist").count(), 0);
+
+  // Log Week 2 Tue on April 8 with 70 kg
+  await p.clock.setFixedTime(new Date("2026-04-08T10:00:00Z"));
+  await p.selectOption("#weekSel", "2");
+  await log(p, "10", "70", 0);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+
+  // Edit Week 1 Tue on April 9 (newest savedAt, older dateKey)
+  await p.clock.setFixedTime(new Date("2026-04-09T10:00:00Z"));
+  await tab(p, "workout");
+  await p.selectOption("#weekSel", "1");
+  await row(p, 0).locator('[data-f="reps"]').fill("11");
+  await tab(p, "summary");
+  await p.click("#saveHist");
+
+  // Week 3 Tue must show Week 2 (70 kg), NOT the older edited Week 1 (60 kg)
+  await tab(p, "workout");
+  await p.selectOption("#weekSel", "3");
+  assert.match(await p.locator(".ex").first().locator(".note.hist").innerText(), /70 kg×10/);
+});
+
+check("viewing weeks does not lock drafts and renamed exercises keep BW and timed-carry metadata", async p => {
+  await p.selectOption("#weekSel", "4");
+  await p.selectOption("#sessSel", "sat");
+  const st = await read(p);
+  assert.equal(st?.books?.["4:sat"], undefined);
+
+  // Log BW pull-up on Mon and Farmer carry on Sat
+  await p.selectOption("#weekSel", "1");
+  await p.selectOption("#sessSel", "mon");
+  await log(p, "5", "", 0);
+  await p.selectOption("#sessSel", "sat");
+  await log(p, "30", "20", -1);
+
+  // Simulate program renaming both exercises before reload
+  await p.route("**/index.html", async route => {
+    const resp = await route.fetch();
+    const html = (await resp.text())
+      .replace('"Bodyweight pull-up"', '"Strict dead-hang pull-up"')
+      .replace('"Farmer carry"', '"DB farmer walk"');
+    await route.fulfill({ response: resp, body: html });
+  });
+  await p.reload();
+  // Sat carry must still count 0 kg volume (not 600 kg)
+  assert.equal(await p.innerText("#volV"), "0 kg");
+  // Mon pull-up must still be valid BW
+  await p.selectOption("#sessSel", "mon");
+  assert.equal(await p.locator(".set.invalid").count(), 0);
+  assert.match(await p.innerText("#setsV"), /^1 \//);
+});
+
+check("resetting the rest timer updates the recorded restBefore on the next set", async p => {
+  const start = Date.parse("2026-05-01T10:00:00Z");
+  await p.clock.setFixedTime(start);
+  await log(p, "10", "50", 0);
+  // Wait 5 min, tap rest timer to reset, then wait 1 min and complete Set 2
+  await p.clock.setFixedTime(start + 5 * 60 * 1000);
+  await p.click("#restStat");
+  await p.clock.setFixedTime(start + 6 * 60 * 1000);
+  await log(p, "10", "50", 1);
+  assert.equal((await read(p)).books["1:tue"].exercises[0].sets[1].restBefore, 60);
+  assert.match(await p.locator(".restrec").first().innerText(), /1:00/);
+});
+
+check("unticked filled-in sets show a warning in Summary", async p => {
+  await log(p, "10", "50", 0);
+  await row(p, 1).locator('[data-f="reps"]').fill("10");
+  await row(p, 1).locator('[data-f="weight"]').fill("50");
+  await tab(p, "summary");
+  assert.match(await p.locator(".banner.warn").innerText(), /1 filled-in set is not ticked/i);
+});
+
+check("History entries can be deleted with confirmation and Copy button stays single-line", async p => {
+  await log(p, "10", "50", 0);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+  const copyBox = await p.locator('[data-act="hcopy"]').first().boundingBox();
+  assert.ok(copyBox.height <= 44, "Copy button wrapped vertically: " + copyBox.height);
+
+  await p.locator('[data-act="hdelask"]').first().click();
+  await p.locator('[data-act="hdelno"]').first().click();
+  assert.equal((await read(p)).history.length, 1);
+
+  await p.locator('[data-act="hdelask"]').first().click();
+  await p.locator('[data-act="hdelyes"]').first().click();
+  assert.equal((await read(p)).history.length, 0);
+});
+
+check("1,000, 5000 and 308-digit weights are rejected while 50/side is accepted", async p => {
+  for (const bad of ["1,000", "5000", "9".repeat(308)]) {
+    await log(p, "8", bad, 0);
+    assert.match(await p.innerText("#setsV"), /^0 \//);
+  }
+  await p.reload();
+  assert.equal(await p.isVisible("#storageAlert"), false);
+
+  await p.selectOption("#sessSel", "thu");
+  await log(p, "8", "50/side", 3);
+  assert.equal(await p.innerText("#volV"), "400 kg");
+  await tab(p, "summary");
+  assert.match(await p.innerText("#logPre"), /50\/side×8/);
+});
+
+check("unticking and reticking the only set of a saved session next day does not duplicate History", async p => {
+  await p.clock.setFixedTime(new Date("2026-06-01T10:00:00Z"));
+  await log(p, "10", "50", 0);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+  const origId = (await read(p)).history[0].id;
+  const origDate = (await read(p)).history[0].dateKey;
+
+  await p.clock.setFixedTime(new Date("2026-06-02T10:00:00Z"));
+  await p.reload();
+  await tab(p, "workout");
+  await row(p, 0).locator(".chk").click();
+  await p.waitForTimeout(320);
+  await row(p, 0).locator(".chk").click();
+  await tab(p, "summary");
+  await p.click("#saveHist");
+  const hist = (await read(p)).history;
+  assert.equal(hist.length, 1);
+  assert.equal(hist[0].id, origId);
+  assert.equal(hist[0].dateKey, origDate);
+});
+
+check("secondary tab view changes do not hijack view or interrupt typing in another tab", async (p, c) => {
+  const other = await c.newPage();
+  await other.goto(url);
+  await other.selectOption("#sessSel", "tue");
+
+  const repsInput = row(other, 0).locator('[data-f="reps"]');
+  await repsInput.focus();
+  await repsInput.type("1");
+
+  // Switch tab & week in Tab 1
+  await p.selectOption("#weekSel", "3");
+  await tab(p, "meals");
+  await other.waitForTimeout(200);
+
+  // Tab 2 must remain on Week 1 Workout with focus still on the reps input
+  assert.equal(await other.inputValue("#weekSel"), "1");
+  assert.equal(await other.locator('[data-tab="workout"]').getAttribute("aria-current"), "page");
+  await other.keyboard.type("2");
+  assert.equal(await repsInput.inputValue(), "12");
+  await other.close();
+});
+
+check("Enter navigation, preserved custom exercise draft, double-tap guard, a11y rest label and compact header", async p => {
+  // Compact sticky header on 375x667 iPhone SE
+  await p.setViewportSize({ width: 375, height: 667 });
+  const hdrHeight = await p.evaluate(() => document.querySelector("header.top").getBoundingClientRect().height);
+  assert.ok(hdrHeight < 130, "Header too tall: " + hdrHeight);
+
+  // Enter in reps moves to weight; half-typed custom exercise survives set tick; Enter in #newEx adds exercise
+  await p.fill("#newEx", "Face pull");
+  const reps0 = row(p, 0).locator('[data-f="reps"]');
+  await reps0.fill("10");
+  await reps0.press("Enter");
+  const focusedField = await p.evaluate(() => document.activeElement?.dataset?.f);
+  assert.equal(focusedField, "weight");
+  await row(p, 0).locator('[data-f="weight"]').fill("60");
+  await row(p, 0).locator(".chk").click();
+  assert.equal(await p.inputValue("#newEx"), "Face pull");
+
+  // Double-tap on .chk does not tick and immediately untick
+  await row(p, 1).locator('[data-f="reps"]').fill("10");
+  await row(p, 1).locator('[data-f="weight"]').fill("60");
+  await row(p, 1).locator(".chk").dblclick();
+  assert.match(await p.innerText("#setsV"), /^2 \//);
+
+  // Enter in #newEx adds exercise
+  await p.locator("#newEx").focus();
+  await p.locator("#newEx").press("Enter");
+  assert.match(await p.innerText("#app"), /Face pull/);
+
+  // Screen reader label on rest timer includes the live time
+  const aria = await p.locator("#restStat").getAttribute("aria-label");
+  assert.match(aria, /Rest timer \d+:\d\d/);
+});
+
+test("fresh device opens on today's scheduled session", async t => {
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  await p.clock.setFixedTime(new Date("2026-04-08T12:00:00")); // Wednesday
+  await p.goto(url);
+  assert.equal(await p.inputValue("#sessSel"), "wed");
+});
+
+check("quick-fill weight chip populates remaining sets and History Progress shows delta", async p => {
+  await p.clock.setFixedTime(new Date("2026-07-01T10:00:00Z"));
+  await log(p, "10", "70", 0);
+  await p.locator('[data-act="fillwt"]').first().click();
+  assert.equal(await row(p, 1).locator('[data-f="weight"]').inputValue(), "70");
+  assert.equal(await row(p, 2).locator('[data-f="weight"]').inputValue(), "70");
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+
+  await p.clock.setFixedTime(new Date("2026-07-08T10:00:00Z"));
+  await tab(p, "workout");
+  await p.selectOption("#weekSel", "2");
+  await log(p, "10", "75", 0);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+
+  await p.locator('[data-act="hview"][data-v="progress"]').click();
+  const progText = await p.innerText("#app");
+  assert.match(progText, /Hack squat/);
+  assert.match(progText, /\+5 kg/);
+});
+
+
