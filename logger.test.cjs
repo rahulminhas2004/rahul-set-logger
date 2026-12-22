@@ -613,4 +613,117 @@ check("quick-fill weight chip populates remaining sets and History Progress show
   assert.match(progText, /\+5 kg/);
 });
 
+check("warm-up and drop set types and optional RIR column work accurately", async p => {
+  // Tap set #1 to mark as Warm-up (W)
+  await row(p, 0).locator(".n").click();
+  assert.equal(await row(p, 0).locator(".n").innerText(), "W");
+  await log(p, "10", "40", 0);
+  // Warm-up set must NOT add to working volume or working set count
+  assert.equal(await p.innerText("#volV"), "0 kg");
+  assert.match(await p.innerText("#setsV"), /^0 \//);
+
+  // Enable RIR column in Settings
+  await p.click("#settingsBtn");
+  await p.locator('[data-act="pref"][data-k="showRir"]').click();
+  await p.locator('[data-act="closemodal"]').click();
+
+  // Log Set 2 as Drop set (D) with RIR 1
+  await row(p, 1).locator(".n").click();
+  await row(p, 1).locator(".n").click();
+  assert.equal(await row(p, 1).locator(".n").innerText(), "D");
+  await row(p, 1).locator('[data-f="rir"]').selectOption("1");
+  await log(p, "10", "70", 1);
+  assert.equal(await p.innerText("#volV"), "700 kg");
+
+  await tab(p, "summary");
+  const pre = await p.innerText("#logPre");
+  assert.match(pre, /40 kg×10 \(W\)/);
+  assert.match(pre, /70 kg×10 \(D\) @RIR 1/);
+});
+
+check("double progression cue, Copy last, and live PR badge trigger accurately", async p => {
+  await p.clock.setFixedTime(new Date("2026-08-01T10:00:00Z"));
+  // Hit top of 8-12 rep range across all 3 sets of Hack squat at 70 kg
+  await log(p, "12", "70", 0);
+  await log(p, "12", "70", 1);
+  await log(p, "12", "70", 2);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+
+  // Week 2 should suggest progressing to 72.5 kg and offer 1-tap Copy last
+  await p.clock.setFixedTime(new Date("2026-08-08T10:00:00Z"));
+  await tab(p, "workout");
+  await p.selectOption("#weekSel", "2");
+  assert.match(await p.locator(".prog-cue").first().innerText(), /progress to 72\.5 kg/i);
+
+  await p.locator('[data-act="copylast"]').first().click();
+  assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "70");
+
+  // Log a higher e1RM set (10 x 80 kg) to trigger live PR badge & Summary PR banner
+  await log(p, "10", "80", 0);
+  assert.match(await p.locator(".pr-pill").first().innerText(), /PR/);
+  await tab(p, "summary");
+  assert.match(await p.locator(".banner.gold").innerText(), /1 new personal record/i);
+});
+
+check("1-tap backup exercise swap preserves slot sets and can restore original", async p => {
+  await p.locator('[data-act="openswap"]').first().click();
+  await p.locator('[data-act="doswap"]', { hasText: "Pendulum squat" }).click();
+  assert.equal(await p.locator(".ex h2").first().innerText(), "Pendulum squat");
+  assert.equal(await p.locator(".ex").first().locator(".set").count(), 3);
+
+  await p.locator('[data-act="openswap"]').first().click();
+  await p.locator('[data-act="doswap"]', { hasText: /Restore Hack squat/ }).click();
+  assert.equal(await p.locator(".ex h2").first().innerText(), "Hack squat");
+});
+
+check("Plate calculator computes barbell total and per-side plates accurately", async p => {
+  await p.click("#plateBtn");
+  await p.fill("#plateInp", "100");
+  assert.match(await p.innerText("#plateSideTxt"), /25 \+ 15 kg \(40 kg\/side\)/);
+  assert.equal(await p.innerText("#plateTotalTxt"), "100 kg");
+
+  await p.locator('[data-act="pmode"][data-v="side"]').click();
+  await p.fill("#plateInp", "50");
+  assert.match(await p.innerText("#plateSideTxt"), /25 \+ 25 kg \(50 kg\/side\)/);
+  assert.equal(await p.innerText("#plateTotalTxt"), "50 kg");
+  await p.locator('[data-act="closemodal"]').click();
+  assert.equal(await p.isVisible("#modalBackdrop"), false);
+});
+
+check("bodyweight tracking, Progress analytics (heatmap, muscles, SVG charts) and CSV export work", async p => {
+  await p.clock.setFixedTime(new Date("2026-09-01T10:00:00Z"));
+  await tab(p, "meals");
+  await p.fill("#bwInp", "75.4");
+  await p.click("#bwSaveBtn");
+  await tab(p, "workout");
+  await log(p, "10", "70", 0);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+
+  await p.clock.setFixedTime(new Date("2026-09-08T10:00:00Z"));
+  await p.reload();
+  await tab(p, "meals");
+  await p.fill("#bwInp", "74.8");
+  await p.click("#bwSaveBtn");
+  await tab(p, "workout");
+  await p.selectOption("#weekSel", "2");
+  await log(p, "10", "75", 0);
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+
+  await p.locator('[data-act="hview"][data-v="progress"]').click();
+  assert.equal(await p.locator(".heatmap .hcell").count(), 84);
+  assert.match(await p.innerText("#app"), /Quads/);
+  assert.ok(await p.locator("svg.spark").count() >= 2, "Expected bodyweight + exercise SVG sparklines");
+
+  const dlPromise = p.waitForEvent("download");
+  await p.click("#exportCsvBtn");
+  const csvPath = await (await dlPromise).path();
+  const csv = fs.readFileSync(csvPath, "utf8");
+  assert.match(csv, /^date,week,session,exercise,set_number,set_type,reps,weight,volume_kg,e1rm_kg,rir,rest_sec/);
+  assert.match(csv, /Hack squat/);
+});
+
+
 

@@ -1,7 +1,7 @@
 // Bump the version when changing cached asset paths. Network-first ensures online
 // users get fresh updates on the first open while offline launches fall back to cache.
 const PREFIX = "rahul-set-logger-";
-const CACHE = PREFIX + "v3";
+const CACHE = PREFIX + "v4";
 const ASSETS = [
   "./index.html",
   "./app.js",

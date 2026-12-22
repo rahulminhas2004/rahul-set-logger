@@ -33,7 +33,13 @@
   --green-line:rgba(46,214,123,.38);
   --amber:#f5b041;
   --amber-bg:rgba(245,176,65,.13);
-  --amber-line:rgba(245,176,65,.35);
+  --amber-line:rgba(245,176,65,.38);
+  --purple:#b794ff;
+  --purple-bg:rgba(183,148,255,.14);
+  --purple-line:rgba(183,148,255,.4);
+  --gold:#ffd166;
+  --gold-bg:rgba(255,209,102,.16);
+  --gold-line:rgba(255,209,102,.45);
   --danger:#ff6b6b;
   --danger-bg:rgba(255,107,107,.13);
   --danger-line:rgba(255,107,107,.35);
@@ -44,26 +50,40 @@
 html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:16px;-webkit-text-size-adjust:100%}
 html{scroll-padding-top:124px}
 body{padding-bottom:calc(86px + env(safe-area-inset-bottom));min-height:100dvh}
+body.rest-flash::after{
+  content:"";position:fixed;inset:0;z-index:99;pointer-events:none;
+  border:4px solid var(--green);background:rgba(46,214,123,.16);
+  animation:restPulse .75s ease-out 2;
+}
+@keyframes restPulse{0%{opacity:.95}100%{opacity:0}}
 button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
 button{cursor:pointer;touch-action:manipulation}
 :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 
-/* Compact sticky top header (~102px max) */
+/* Compact sticky top header (~106px max) */
 .top{
   position:sticky;top:0;z-index:20;
-  background:rgba(9,11,16,.92);
+  background:rgba(9,11,16,.93);
   backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
   padding:calc(8px + env(safe-area-inset-top)) 14px 8px;
   border-bottom:1px solid var(--line);
 }
 .top-inner,.toolbar,.saved,#storageAlert,main{max-width:660px;margin-inline:auto}
-.row1{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.brand{display:flex;align-items:baseline;gap:8px;min-width:0}
-h1{font-size:19px;margin:0;font-weight:750;letter-spacing:-.3px;white-space:nowrap}
+.row1{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.brand{display:flex;align-items:baseline;gap:7px;min-width:0;flex:1}
+h1{font-size:18.5px;margin:0;font-weight:750;letter-spacing:-.3px;white-space:nowrap}
 .brand-sub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-acts{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.icon-btn{
+  width:36px;height:36px;border-radius:10px;border:1px solid var(--line-strong);
+  background:var(--surface2);color:var(--text-soft);display:inline-flex;
+  align-items:center;justify-content:center;padding:0;flex-shrink:0;
+}
+.icon-btn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.icon-btn.on{border-color:rgba(108,184,255,.5);color:var(--blue);background:var(--blue-soft)}
 .finish{
   background:var(--pill);color:#090b10;border:0;border-radius:999px;
-  padding:7px 16px;font-weight:700;font-size:14px;min-height:36px;
+  padding:7px 14px;font-weight:700;font-size:14px;min-height:36px;
   white-space:nowrap;flex-shrink:0;transition:transform .12s,opacity .12s;
 }
 .finish:active{transform:scale(.97)}
@@ -81,8 +101,7 @@ h1{font-size:19px;margin:0;font-weight:750;letter-spacing:-.3px;white-space:nowr
 .stat+.stat{border-left:1px solid var(--line)}
 .stat .v{font-size:clamp(14px,4.2vw,17px);font-weight:750;color:var(--blue);font-variant-numeric:tabular-nums;line-height:1.15;white-space:nowrap}
 .stat .l{font-size:10.5px;color:var(--muted);margin-top:1px;white-space:nowrap}
-.stat.rest-ready .v{color:var(--green)}
-.stat.rest-ready .l{color:var(--green)}
+.stat.rest-ready .v,.stat.rest-ready .l{color:var(--green)}
 .stat:disabled{opacity:.65;cursor:default}
 .rest-bar{
   position:absolute;left:0;right:0;bottom:0;height:2.5px;
@@ -93,7 +112,7 @@ h1{font-size:19px;margin:0;font-weight:750;letter-spacing:-.3px;white-space:nowr
 .top-prog{position:absolute;left:0;right:0;bottom:-1px;height:2px;background:transparent;pointer-events:none}
 .top-prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,#4895ef,var(--green));transition:width .25s ease}
 
-/* Non-sticky week & session picker bar (always in DOM, never eats sticky viewport) */
+/* Non-sticky week & session picker bar */
 .toolbar{padding:10px 14px 0}
 .pickers{display:flex;gap:8px}
 select{
@@ -124,7 +143,7 @@ select{
 /* Fixed bottom navigation bar */
 .tabs{
   position:fixed;left:0;right:0;bottom:0;z-index:25;
-  background:rgba(12,15,22,.94);
+  background:rgba(12,15,22,.95);
   backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
   border-top:1px solid var(--line);
   padding:5px 8px calc(6px + env(safe-area-inset-bottom));
@@ -139,10 +158,6 @@ select{
 }
 .tabs button svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .tabs button.on{background:var(--surface2);color:var(--blue)}
-.tabs .tab-dot{
-  position:absolute;top:5px;right:calc(50% - 16px);
-  width:6px;height:6px;border-radius:50%;background:var(--amber);
-}
 
 main{padding:4px 14px 24px}
 .hint{font-size:13px;color:var(--muted);margin:8px 2px 4px;line-height:1.45}
@@ -154,7 +169,16 @@ main{padding:4px 14px 24px}
 .banner.warn{background:var(--amber-bg);border:1px solid var(--amber-line);color:#ffd58a}
 .banner.danger{background:var(--danger-bg);border:1px solid var(--danger-line);color:#ffb0b0}
 .banner.info{background:var(--blue-soft);border:1px solid rgba(108,184,255,.3);color:#c2e0ff}
+.banner.gold{background:var(--gold-bg);border:1px solid var(--gold-line);color:var(--gold)}
 .banner-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+
+/* Session muscle pills */
+.muscle-pills{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.mpill{
+  font-size:11px;font-weight:650;padding:3px 8px;border-radius:999px;
+  background:var(--surface);border:1px solid var(--line);color:var(--muted);
+}
+.mpill.hit{background:var(--green-bg);border-color:var(--green-line);color:var(--green)}
 
 /* Exercise cards */
 .ex{
@@ -167,6 +191,7 @@ main{padding:4px 14px 24px}
 .ex-title{min-width:0;overflow-wrap:anywhere}
 .ex h2{font-size:16.5px;margin:0;font-weight:700;letter-spacing:-.15px;line-height:1.25}
 .ex .target{font-size:12.5px;color:var(--blue);margin-top:3px;font-weight:500}
+.ex-head-right{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .ex-badge{
   font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;
   background:var(--surface2);color:var(--muted);border:1px solid var(--line);
@@ -178,12 +203,23 @@ main{padding:4px 14px 24px}
 .note{margin-top:7px;font-size:12.5px;line-height:1.45;color:#a8caf0;overflow-wrap:anywhere}
 .note.hist{
   color:#9fe8c1;background:rgba(46,214,123,.08);
-  border:1px solid rgba(46,214,123,.18);border-radius:10px;padding:6px 9px;
+  border:1px solid rgba(46,214,123,.18);border-radius:10px;padding:7px 9px;
+  display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;
 }
 .note.suggest{
   color:#b9d7f8;background:rgba(108,184,255,.07);
   border-radius:10px;padding:6px 9px;
 }
+.note.prog-cue{
+  color:#ffe194;background:rgba(255,209,102,.08);
+  border:1px solid rgba(255,209,102,.22);border-radius:10px;padding:6px 9px;
+  font-weight:550;
+}
+.swap-box{
+  margin-top:8px;padding:9px 10px;border-radius:12px;
+  background:var(--surface2);border:1px solid var(--line-strong);
+}
+.swap-box .swap-ttl{font-size:12px;color:var(--muted);font-weight:650;margin-bottom:6px}
 .form{
   margin-top:0;padding:8px 10px;border-left:3px solid #3c4d6b;
   background:#0d111a;border-radius:0 10px 10px 0;
@@ -198,18 +234,33 @@ main{padding:4px 14px 24px}
 .ex details+.hdr{margin-top:4px}
 
 /* Set grid */
-.hdr,.set{display:grid;grid-template-columns:28px minmax(0,1fr) 12px minmax(0,1.25fr) 46px;gap:6px;align-items:center}
+.hdr,.set{display:grid;grid-template-columns:34px minmax(0,1fr) 10px minmax(0,1.25fr) 46px;gap:6px;align-items:center}
+.show-rir .hdr,.show-rir .set{grid-template-columns:32px minmax(0,.9fr) 8px minmax(0,1.15fr) 48px 44px;gap:5px}
 .hdr{margin-top:10px;font-size:11.5px;color:var(--muted);text-align:center;padding:0 2px;font-weight:600}
 .set{margin-top:6px;padding:4px 2px;border-radius:12px;transition:background .15s}
 .set.done{background:var(--green-bg)}
+.set.warmup{background:rgba(245,176,65,.06)}
+.set.warmup.done{background:rgba(245,176,65,.15)}
+.set.drop.done{background:var(--purple-bg)}
 .set.invalid{background:var(--danger-bg)}
-.set .n{text-align:center;font-weight:700;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.set .n{
+  width:32px;height:36px;border-radius:9px;border:1px solid transparent;
+  background:transparent;text-align:center;font-weight:750;font-size:13.5px;
+  color:var(--muted);font-variant-numeric:tabular-nums;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+.set .n:hover{border-color:var(--line-strong);background:var(--surface2)}
 .set.done .n{color:var(--green)}
-.set input{
+.set.warmup .n{color:var(--amber);background:var(--amber-bg);border-color:var(--amber-line)}
+.set.drop .n{color:var(--purple);background:var(--purple-bg);border-color:var(--purple-line)}
+.set input,.set select.rir-sel{
   width:100%;min-width:0;height:44px;border-radius:10px;
   border:1px solid var(--line-strong);background:#0a0d14;
-  text-align:center;padding:0 6px;font-variant-numeric:tabular-nums;
+  text-align:center;padding:0 4px;font-variant-numeric:tabular-nums;
   font-weight:600;
+}
+.set select.rir-sel{
+  padding:0 2px;background-image:none;font-size:13.5px;color:var(--text-soft);
 }
 .set input::placeholder{color:#556075;font-weight:450}
 .set.done input{background:rgba(8,22,15,.55);border-color:var(--green-line)}
@@ -224,10 +275,21 @@ main{padding:4px 14px 24px}
 .chk:active{transform:scale(.94)}
 .set.ready .chk{border-color:rgba(108,184,255,.65);color:var(--blue);background:var(--blue-soft)}
 .set.done .chk{color:#090b10;border-color:var(--green);background:var(--green);font-weight:800}
+.set.warmup.done .chk{background:var(--amber);border-color:var(--amber);color:#090b10}
+.set.drop.done .chk{background:var(--purple);border-color:var(--purple);color:#090b10}
 .set.invalid .chk{border-color:var(--danger);color:#ff9b9b;background:transparent}
 .set-error{grid-column:2/-1;font-size:12.5px;line-height:1.35;padding:2px 2px 0}
 .set-error:empty{display:none}
-.restrec{font-size:11.5px;color:var(--muted);text-align:right;margin-top:2px;padding-right:4px;font-variant-numeric:tabular-nums}
+.set-meta{
+  display:flex;justify-content:flex-end;align-items:center;gap:8px;
+  margin-top:2px;padding-right:4px;font-size:11.5px;color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+.pr-pill{
+  display:inline-flex;align-items:center;gap:3px;
+  font-size:11px;font-weight:750;padding:2px 7px;border-radius:999px;
+  background:var(--gold-bg);border:1px solid var(--gold-line);color:var(--gold);
+}
 
 .quick-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .chip{
@@ -235,11 +297,13 @@ main{padding:4px 14px 24px}
   border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600;min-height:30px;
   white-space:nowrap;flex-shrink:0;
 }
+.chip.accent{border-color:rgba(108,184,255,.4);color:var(--blue);background:var(--blue-soft)}
 .chip:active{background:var(--surface3)}
 
-.exfoot{display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;flex-wrap:wrap}
-.link{background:transparent;border:0;color:var(--blue);font-weight:600;min-height:38px;padding:0 6px;font-size:14px;white-space:nowrap}
-.link.dim{color:var(--muted);font-size:13px}
+.exfoot{display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:6px;flex-wrap:wrap}
+.exfoot-left,.exfoot-right{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.link{background:transparent;border:0;color:var(--blue);font-weight:600;min-height:36px;padding:0 6px;font-size:13.5px;white-space:nowrap}
+.link.dim{color:var(--muted);font-size:12.5px}
 
 /* Buttons & inputs */
 .addbox{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
@@ -267,7 +331,7 @@ main{padding:4px 14px 24px}
 .confirm .btns{display:flex;gap:8px;margin-top:10px}
 .confirm .btns .btn{flex:1}
 
-/* Meals tab */
+/* Meals & Bodyweight */
 .day-nav{
   display:flex;align-items:center;justify-content:space-between;gap:8px;
   background:var(--surface);border:1px solid var(--line);
@@ -276,6 +340,17 @@ main{padding:4px 14px 24px}
 .day-nav-mid{text-align:center;min-width:0;flex:1}
 .day-nav-title{font-weight:700;font-size:15px}
 .day-nav-sub{font-size:12px;color:var(--muted);margin-top:1px}
+.bw-card{
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:14px;padding:11px 13px;margin-top:10px;
+}
+.bw-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.bw-row input{
+  flex:1;min-width:0;height:40px;border-radius:10px;
+  border:1px solid var(--line-strong);background:#0a0d14;
+  padding:0 12px;font-weight:650;font-variant-numeric:tabular-nums;
+}
+.bw-stat{font-size:12.5px;color:var(--muted);margin-top:6px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .meal-prog{
   background:var(--surface);border:1px solid var(--line);
   border-radius:14px;padding:11px 13px;margin-top:10px;
@@ -297,15 +372,15 @@ main{padding:4px 14px 24px}
   font-size:14.5px;
 }
 
-/* Summary & History cards */
+/* Summary, History & Analytics */
 .card{
   background:var(--surface);border:1px solid var(--line);
   border-radius:var(--radius);padding:14px;margin-top:12px;min-width:0;
 }
-.card h3{margin:0 0 9px;font-size:13.5px;color:var(--muted);font-weight:650;text-transform:uppercase;letter-spacing:.4px}
+.card h3{margin:0 0 9px;font-size:13px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.45px}
 .big3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;min-width:0}
 .big3>div{background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:11px 4px;text-align:center;min-width:0}
-.big3 .v{font-size:clamp(16px,5vw,21px);font-weight:750;color:var(--blue);font-variant-numeric:tabular-nums}
+.big3 .v{font-size:clamp(15px,4.8vw,20px);font-weight:750;color:var(--blue);font-variant-numeric:tabular-nums}
 .big3 .l{font-size:11.5px;color:var(--muted);margin-top:2px}
 .bar{height:8px;background:#1b2333;border-radius:999px;overflow:hidden;margin-top:8px}
 .bar i{display:block;height:100%;background:linear-gradient(90deg,#4895ef,var(--green));border-radius:999px}
@@ -333,17 +408,85 @@ pre.log{
 .hitem h2{font-size:15.5px;margin:0;overflow-wrap:anywhere}
 .hitem .meta{font-size:12.5px;color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
 .hitem ul{margin:9px 0 0;padding-left:18px;font-size:13.5px;line-height:1.5;color:var(--text-soft);overflow-wrap:anywhere}
-.prog-row{padding:9px 0;border-bottom:1px solid var(--line)}
+
+/* Activity heatmap & Muscle coverage & Sparklines */
+.heatmap{display:grid;grid-template-columns:repeat(12,1fr);gap:4px;margin-top:8px}
+.hcell{aspect-ratio:1;border-radius:4px;background:var(--surface2);border:1px solid var(--line)}
+.hcell.meal{background:rgba(108,184,255,.28);border-color:rgba(108,184,255,.45)}
+.hcell.work{background:var(--green);border-color:var(--green)}
+.hcell.today{box-shadow:0 0 0 1.5px var(--text)}
+.heat-leg{display:flex;gap:12px;align-items:center;font-size:11.5px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
+.heat-leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+
+.mbar-row{margin-top:8px}
+.mbar-head{display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px}
+.mbar-head span:last-child{color:var(--muted);font-variant-numeric:tabular-nums}
+.mbar-track{height:8px;background:#1b2333;border-radius:999px;overflow:hidden}
+.mbar-track i{display:block;height:100%;border-radius:999px;background:var(--blue)}
+.mbar-track i.opt{background:var(--green)}
+.mbar-track i.high{background:var(--amber)}
+
+.prog-row{padding:11px 0;border-bottom:1px solid var(--line)}
 .prog-row:last-child{border-bottom:0}
 .prog-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .prog-name{font-weight:650;font-size:14.5px;overflow-wrap:anywhere}
 .prog-delta{font-size:12px;font-weight:700;color:var(--green);white-space:nowrap}
 .prog-delta.flat{color:var(--muted)}
-.prog-list{font-size:12.5px;color:var(--muted);margin-top:3px;line-height:1.45;overflow-wrap:anywhere}
+.prog-sub{font-size:12px;color:var(--blue);margin-top:2px}
+.prog-list{font-size:12.5px;color:var(--muted);margin-top:4px;line-height:1.45;overflow-wrap:anywhere}
+.spark{width:100%;height:56px;display:block;margin-top:6px}
+
+/* Modals (Plate Calculator & Settings) */
+.modal-backdrop{
+  position:fixed;inset:0;z-index:50;background:rgba(5,7,11,.74);
+  backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center;
+  padding:12px;
+}
+.modal-backdrop[hidden]{display:none}
+.sheet{
+  width:100%;max-width:520px;background:var(--surface);
+  border:1px solid var(--line-strong);border-radius:20px;
+  padding:16px;max-height:85dvh;overflow-y:auto;
+}
+.sheet-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.sheet-head h2{margin:0;font-size:17px;font-weight:750}
+.plate-viz{
+  display:flex;align-items:center;justify-content:center;gap:4px;
+  min-height:82px;padding:12px 8px;background:#0a0d14;
+  border:1px solid var(--line);border-radius:14px;margin-top:10px;flex-wrap:wrap;
+}
+.plate{
+  border-radius:6px;font-size:11px;font-weight:800;color:#090b10;
+  display:inline-flex;align-items:center;justify-content:center;
+  padding:0 5px;min-width:26px;font-variant-numeric:tabular-nums;
+}
+.p25{height:64px;background:#ff6b6b}.p20{height:60px;background:#4da6ff}
+.p15{height:54px;background:#ffd166}.p10{height:48px;background:#2ed67b}
+.p5{height:40px;background:#e8edf5}.p2_5{height:34px;background:#b794ff}.p1_25{height:28px;background:#8793a8;color:#fff}
+.toggle-row{
+  display:flex;justify-content:space-between;align-items:center;gap:12px;
+  padding:11px 0;border-bottom:1px solid var(--line);
+}
+.toggle-row:last-child{border-bottom:0}
+.toggle-row .tl{font-size:14.5px;font-weight:600}
+.toggle-row .ts{font-size:12px;color:var(--muted);margin-top:2px}
+.switch{
+  width:46px;height:28px;border-radius:999px;border:1px solid var(--line-strong);
+  background:var(--surface2);position:relative;flex-shrink:0;padding:0;
+}
+.switch::after{
+  content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;
+  border-radius:50%;background:var(--muted);transition:transform .15s,background .15s;
+}
+.switch[aria-checked="true"]{background:var(--green-bg);border-color:var(--green-line)}
+.switch[aria-checked="true"]::after{transform:translateX(18px);background:var(--green)}
 
 .empty{color:var(--muted);text-align:center;padding:28px 12px;font-size:14.5px;line-height:1.5}
 .foot-note{font-size:12px;color:var(--muted);line-height:1.45;margin-top:10px}
 
+@media(max-width:460px){
+  .brand-sub{display:none}
+}
 @media(max-width:360px){
   .top,.toolbar,main{padding-inline:8px}
   .pickers select:first-child{flex-basis:100px}
@@ -370,7 +513,15 @@ pre.log{
         <h1>Strength workout</h1>
         <span class="brand-sub" id="dateInd"></span>
       </div>
-      <button class="finish" id="finishBtn">Finish</button>
+      <div class="top-acts">
+        <button class="icon-btn" id="plateBtn" aria-label="Plate calculator" title="Plate calculator">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6M7 6v12M17 6v12M20 9v6M7 12h10"/></svg>
+        </button>
+        <button class="icon-btn" id="settingsBtn" aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button class="finish" id="finishBtn">Finish</button>
+      </div>
     </div>
     <div class="stats">
       <button class="stat" id="restStat" aria-label="Rest timer 0:00, tap to reset">
@@ -407,6 +558,10 @@ pre.log{
 
 <main id="app"></main>
 
+<div class="modal-backdrop" id="modalBackdrop" hidden>
+  <div class="sheet" id="modalSheet" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div>
+</div>
+
 <nav class="tabs" id="tabs" aria-label="Primary navigation">
   <div class="tabs-inner">
     <button data-tab="workout">
@@ -432,52 +587,52 @@ pre.log{
 <script>
 const DATA = {"S":[
   {"id":"mon","label":"Mon · Upper A","exercises":[
-    {"id":"mon_pullup","name":"Bodyweight pull-up","sets":3,"reps":"3–5","kind":"compound","load":"bw","rest":"2–3 min","note":"21 Dec: 4–5 strict unassisted pull-ups, no pain, so no assisted pull-ups needed. Strict reps, full dead hang to chin over bar. Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 3 on a later set, finish that set with light band or machine help, or lat pulldown. Go weighted (+2.5 kg, 3×5–6) once you reach 3×8 strict.","form":"Wrap thumbs around the bar, palms away, just outside shoulder width. Start still with arms long. Pull elbows down until your chin clears the bar. Lower smoothly to a full dead hang. No kipping. Optional warm-up: 1–2 crisp singles (not a working set)."},
-    {"id":"mon_incline_db","name":"Incline dumbbell press (20–30°)","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"Last (11 Dec, per hand): 16×12, 18×9, 20×8. Suggested: 18 kg all sets, aim 10+.","form":"Set a 20–30° incline. Plant both feet and support your upper back. Wrap thumbs and keep handles over forearms. Lower toward your upper chest with elbows a little tucked. Press up without lifting your hips."},
-    {"id":"mon_close_row","name":"Close neutral chest-supported row","sets":2,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"No log for this exact row. Closest: chest-supported row 27.5×9, 27.5×8, 30×8 (25 Nov); T-bar row 20×8 ×3 (13 Dec).","form":"Use a palms-in grip. Reach forward without peeling your chest off the pad. Drive elbows toward the hips, then let your shoulder blades glide forward. Keep wrists straight."},
-    {"id":"mon_dip","name":"Bodyweight dip (controlled)","sets":2,"reps":"4–6","kind":"compound","load":"bw","rest":"2–3 min","note":"21 Dec: 8 unassisted dips, no pain, so no assisted dips needed. Controlled sets to a comfortable full depth; stop with clean reps in hand. Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 4 on a later set, finish that set with light help.","form":"Wrap thumbs and support yourself through both palms. Lower a little at a time, elbows tracking back. Push the handles down. Keep every rep controlled."},
-    {"id":"mon_lat_raise","name":"Cable lateral raise (per side)","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last behind-back cable (25 Nov): 2.5×12 ×3. Suggested: 2.5 kg strict, aim 15. Log per side.","form":"Stand side-on to a low pulley. Lead with a softly bent elbow just forward of your side. Keep the thumb level or slightly up. Stop near shoulder height before you lean or shrug."},
-    {"id":"mon_incline_curl","name":"Incline dumbbell curl","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (25 Nov): 8×12, 8×12, 9×10. Suggested: 8 kg all sets, aim 15.","form":"Start with arms hanging and palms facing in. Turn the forearms until palms face up as you curl. Let the pinky side rise naturally. Keep wrists straight, upper arms quiet and shoulders against the pad."}
+    {"id":"mon_pullup","name":"Bodyweight pull-up","sets":3,"reps":"3–5","kind":"compound","load":"bw","rest":"2–3 min","muscles":["Back","Biceps"],"swaps":["Lat pulldown (overhand)","Assisted pull-up machine"],"note":"21 Dec: 4–5 strict unassisted pull-ups, no pain, so no assisted pull-ups needed. Strict reps, full dead hang to chin over bar. Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 3 on a later set, finish that set with light band or machine help, or lat pulldown. Go weighted (+2.5 kg, 3×5–6) once you reach 3×8 strict.","form":"Wrap thumbs around the bar, palms away, just outside shoulder width. Start still with arms long. Pull elbows down until your chin clears the bar. Lower smoothly to a full dead hang. No kipping. Optional warm-up: 1–2 crisp singles (not a working set)."},
+    {"id":"mon_incline_db","name":"Incline dumbbell press (20–30°)","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Chest","Shoulders","Triceps"],"swaps":["Incline machine chest press","Incline Smith press"],"note":"Last (11 Dec, per hand): 16×12, 18×9, 20×8. Suggested: 18 kg all sets, aim 10+.","form":"Set a 20–30° incline. Plant both feet and support your upper back. Wrap thumbs and keep handles over forearms. Lower toward your upper chest with elbows a little tucked. Press up without lifting your hips."},
+    {"id":"mon_close_row","name":"Close neutral chest-supported row","sets":2,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Back","Biceps"],"swaps":["Seated cable row (close neutral)","T-bar chest-supported row"],"note":"No log for this exact row. Closest: chest-supported row 27.5×9, 27.5×8, 30×8 (25 Nov); T-bar row 20×8 ×3 (13 Dec).","form":"Use a palms-in grip. Reach forward without peeling your chest off the pad. Drive elbows toward the hips, then let your shoulder blades glide forward. Keep wrists straight."},
+    {"id":"mon_dip","name":"Bodyweight dip (controlled)","sets":2,"reps":"4–6","kind":"compound","load":"bw","rest":"2–3 min","muscles":["Chest","Triceps","Shoulders"],"swaps":["Assisted dip machine","Machine chest press"],"note":"21 Dec: 8 unassisted dips, no pain, so no assisted dips needed. Controlled sets to a comfortable full depth; stop with clean reps in hand. Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 4 on a later set, finish that set with light help.","form":"Wrap thumbs and support yourself through both palms. Lower a little at a time, elbows tracking back. Push the handles down. Keep every rep controlled."},
+    {"id":"mon_lat_raise","name":"Cable lateral raise (per side)","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Shoulders"],"swaps":["Dumbbell lateral raise","Machine lateral raise"],"note":"Last behind-back cable (25 Nov): 2.5×12 ×3. Suggested: 2.5 kg strict, aim 15. Log per side.","form":"Stand side-on to a low pulley. Lead with a softly bent elbow just forward of your side. Keep the thumb level or slightly up. Stop near shoulder height before you lean or shrug."},
+    {"id":"mon_incline_curl","name":"Incline dumbbell curl","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Biceps"],"swaps":["Bayesian cable curl","Seated alternating DB curl"],"note":"Last (25 Nov): 8×12, 8×12, 9×10. Suggested: 8 kg all sets, aim 15.","form":"Start with arms hanging and palms facing in. Turn the forearms until palms face up as you curl. Let the pinky side rise naturally. Keep wrists straight, upper arms quiet and shoulders against the pad."}
   ]},
   {"id":"tue","label":"Tue · Lower A","exercises":[
-    {"id":"tue_hack","name":"Hack squat","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"Last (24 Nov): 40×10, 50×8, 70×8. Suggested: warm up at 40/50, then 70 kg all sets.","form":"Set stops before loading. Keep your back and pelvis against the pad. Press through heels and the bases of both big and little toes. Let knees follow toes. Descend only as far as all three foot contacts stay down."},
-    {"id":"tue_leg_curl","name":"Seated two-leg curl","sets":3,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (29 Nov): 45×12 ×3. Suggested: 50 kg all sets, aim 12, no mid-set drop.","form":"Line both knees up with the machine pivot. Secure the thigh pad and place the roller just above your heels. Curl both legs together. Keep hips on the seat and resist the return."},
-    {"id":"tue_cable_crunch","name":"Kneeling cable crunch","sets":3,"reps":"8–12","kind":"isolation","load":"kg","rest":"90–120 s","note":"New exercise — pick a solid working weight. No kneeling cable crunch logged yet.","form":"Hold the rope beside your temples and keep your hips nearly still. Breathe out as your ribs curl toward your pelvis. Pause and uncurl slowly. If your arms pull or hips rock, lighten the stack."},
-    {"id":"tue_leg_ext","name":"Two-leg extension","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","note":"New exercise — pick a solid working weight for two legs. Last single-leg extension (29 Nov): 12×12 ×2 each leg.","form":"Line knees up with the pivot and place the pad above your ankles. Grasp the handles and keep hips down. Extend both knees together. Pause at a comfortable straight position, then lower without dropping the stack."},
-    {"id":"tue_calf","name":"Standing calf raise","sets":2,"reps":"10–20","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (29 Nov): 70×12 ×3. Suggested: 70 kg, aim 15s, then add.","form":"Set the balls of both feet on the step. Keep knees nearly straight. Lower the heels to a comfortable stretch, pause, then push through the forefoot. Keep pressure at the big-toe base. Avoid bouncing or rolling out."}
+    {"id":"tue_hack","name":"Hack squat","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Quads","Glutes"],"swaps":["Pendulum squat","45-degree leg press"],"note":"Last (24 Nov): 40×10, 50×8, 70×8. Suggested: warm up at 40/50, then 70 kg all sets.","form":"Set stops before loading. Keep your back and pelvis against the pad. Press through heels and the bases of both big and little toes. Let knees follow toes. Descend only as far as all three foot contacts stay down."},
+    {"id":"tue_leg_curl","name":"Seated two-leg curl","sets":3,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Hamstrings"],"swaps":["Lying leg curl","Single-leg seated curl"],"note":"Last (29 Nov): 45×12 ×3. Suggested: 50 kg all sets, aim 12, no mid-set drop.","form":"Line both knees up with the machine pivot. Secure the thigh pad and place the roller just above your heels. Curl both legs together. Keep hips on the seat and resist the return."},
+    {"id":"tue_cable_crunch","name":"Kneeling cable crunch","sets":3,"reps":"8–12","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Abs"],"swaps":["Machine ab crunch","Hanging knee raise"],"note":"New exercise — pick a solid working weight. No kneeling cable crunch logged yet.","form":"Hold the rope beside your temples and keep your hips nearly still. Breathe out as your ribs curl toward your pelvis. Pause and uncurl slowly. If your arms pull or hips rock, lighten the stack."},
+    {"id":"tue_leg_ext","name":"Two-leg extension","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Quads"],"swaps":["Single-leg extension","Sissy squat (supported)"],"note":"New exercise — pick a solid working weight for two legs. Last single-leg extension (29 Nov): 12×12 ×2 each leg.","form":"Line knees up with the pivot and place the pad above your ankles. Grasp the handles and keep hips down. Extend both knees together. Pause at a comfortable straight position, then lower without dropping the stack."},
+    {"id":"tue_calf","name":"Standing calf raise","sets":2,"reps":"10–20","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Calves"],"swaps":["Leg-press calf raise","Seated calf raise"],"note":"Last (29 Nov): 70×12 ×3. Suggested: 70 kg, aim 15s, then add.","form":"Set the balls of both feet on the step. Keep knees nearly straight. Lower the heels to a comfortable stretch, pause, then push through the forefoot. Keep pressure at the big-toe base. Avoid bouncing or rolling out."}
   ]},
   {"id":"wed","label":"Wed · Upper B","exercises":[
-    {"id":"wed_pullup","name":"Bodyweight pull-up","sets":3,"reps":"3–5","kind":"compound","load":"bw","rest":"2–3 min","note":"21 Dec: 4–5 strict unassisted pull-ups, no pain, so no assisted pull-ups needed. Strict reps, full dead hang to chin over bar. Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 3 on a later set, finish that set with light band or machine help, or lat pulldown. Go weighted (+2.5 kg, 3×5–6) once you reach 3×8 strict.","form":"Wrap thumbs around the bar, palms away, just outside shoulder width. Start still with arms long. Pull elbows down until your chin clears the bar. Lower smoothly to a full dead hang. No kipping. Optional warm-up: 1–2 crisp singles (not a working set)."},
-    {"id":"wed_chest_press","name":"Machine chest press","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"Last (11 Dec): 40×10, 40×9, 40×8. Suggested: 40 kg, rest full 3 min, aim 12s.","form":"Set handles at mid-chest. Wrap thumbs. Keep wrists aligned with forearms and elbows a little below shoulder level. Press through the palm. Stop the return before the fronts of your shoulders roll forward."},
-    {"id":"wed_wide_row","name":"Wider chest-supported row","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"No log for this exact row. Closest: chest-supported row 27.5×9, 27.5×8, 30×8 (25 Nov); T-bar row 20×8 ×3 (13 Dec).","form":"Choose a slightly wider grip than Monday. Pull elbows out about 45–60° from your sides, toward your lower chest. Pause with your chest supported. Avoid lifting your chin or shrugging."},
-    {"id":"wed_shoulder_press","name":"Seated shoulder press","sets":2,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"Last machine shoulder press (11 Dec): 20×10, 16×8. Suggested: 18 kg both sets, aim 10.","form":"Use a machine or dumbbells. Brace against the seat. Keep elbows slightly forward and wrists over elbows. Press up with ribs down. Let your shoulder blades move naturally. Stop before your back arches."},
-    {"id":"wed_lat_raise","name":"Cable lateral raise (per side)","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last behind-back cable (25 Nov): 2.5×12 ×3. Suggested: 2.5 kg strict, aim 15. Log per side.","form":"Stand side-on to a low pulley. Lead with a softly bent elbow just forward of your side. Keep the thumb level or slightly up. Stop near shoulder height before you lean or shrug."},
-    {"id":"wed_rev_pec","name":"Reverse pec deck","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (13 Dec, each arm): 19×14, 19×13, 19×12. Suggested: 19 kg, aim 15.","form":"Set handles near shoulder height. Rest your chest on the pad. With soft elbows, sweep the arms apart in a wide arc. Stop before the elbows bend into a row or your chest lifts."},
-    {"id":"wed_preacher","name":"Machine preacher curl","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (13 Dec): 20×12, 20×12. Suggested: 20 kg, aim 15, then 22.5.","form":"Align elbows with the pivot. Wrap your thumbs, keep upper arms on the pad and wrists straight. Lower under control toward straight elbows. Avoid bouncing or lifting off the pad."},
-    {"id":"wed_overhead_ext","name":"Overhead rope extension","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (13 Dec): 12.5×12, 12.5×15. Suggested: 12.5 kg, aim 15 both sets, then 15 kg.","form":"Face away from the cable in a staggered stance. Keep ribs down and elbows pointing forward and up. Let hands travel behind your head, then straighten your elbows. Use pressdowns if overhead work hurts."}
+    {"id":"wed_pullup","name":"Bodyweight pull-up","sets":3,"reps":"3–5","kind":"compound","load":"bw","rest":"2–3 min","muscles":["Back","Biceps"],"swaps":["Lat pulldown (overhand)","Assisted pull-up machine"],"note":"21 Dec: 4–5 strict unassisted pull-ups, no pain, so no assisted pull-ups needed. Strict reps, full dead hang to chin over bar. Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 3 on a later set, finish that set with light band or machine help, or lat pulldown. Go weighted (+2.5 kg, 3×5–6) once you reach 3×8 strict.","form":"Wrap thumbs around the bar, palms away, just outside shoulder width. Start still with arms long. Pull elbows down until your chin clears the bar. Lower smoothly to a full dead hang. No kipping. Optional warm-up: 1–2 crisp singles (not a working set)."},
+    {"id":"wed_chest_press","name":"Machine chest press","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Chest","Triceps","Shoulders"],"swaps":["Flat dumbbell press","Smith machine bench press"],"note":"Last (11 Dec): 40×10, 40×9, 40×8. Suggested: 40 kg, rest full 3 min, aim 12s.","form":"Set handles at mid-chest. Wrap thumbs. Keep wrists aligned with forearms and elbows a little below shoulder level. Press through the palm. Stop the return before the fronts of your shoulders roll forward."},
+    {"id":"wed_wide_row","name":"Wider chest-supported row","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Back","Shoulders"],"swaps":["Wide-grip cable row","Seal dumbbell row"],"note":"No log for this exact row. Closest: chest-supported row 27.5×9, 27.5×8, 30×8 (25 Nov); T-bar row 20×8 ×3 (13 Dec).","form":"Choose a slightly wider grip than Monday. Pull elbows out about 45–60° from your sides, toward your lower chest. Pause with your chest supported. Avoid lifting your chin or shrugging."},
+    {"id":"wed_shoulder_press","name":"Seated shoulder press","sets":2,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Shoulders","Triceps"],"swaps":["Seated dumbbell shoulder press","Machine shoulder press"],"note":"Last machine shoulder press (11 Dec): 20×10, 16×8. Suggested: 18 kg both sets, aim 10.","form":"Use a machine or dumbbells. Brace against the seat. Keep elbows slightly forward and wrists over elbows. Press up with ribs down. Let your shoulder blades move naturally. Stop before your back arches."},
+    {"id":"wed_lat_raise","name":"Cable lateral raise (per side)","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Shoulders"],"swaps":["Dumbbell lateral raise","Machine lateral raise"],"note":"Last behind-back cable (25 Nov): 2.5×12 ×3. Suggested: 2.5 kg strict, aim 15. Log per side.","form":"Stand side-on to a low pulley. Lead with a softly bent elbow just forward of your side. Keep the thumb level or slightly up. Stop near shoulder height before you lean or shrug."},
+    {"id":"wed_rev_pec","name":"Reverse pec deck","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Shoulders","Back"],"swaps":["Cable rear-delt fly","Face pull"],"note":"Last (13 Dec, each arm): 19×14, 19×13, 19×12. Suggested: 19 kg, aim 15.","form":"Set handles near shoulder height. Rest your chest on the pad. With soft elbows, sweep the arms apart in a wide arc. Stop before the elbows bend into a row or your chest lifts."},
+    {"id":"wed_preacher","name":"Machine preacher curl","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Biceps"],"swaps":["EZ-bar preacher curl","Cable curl"],"note":"Last (13 Dec): 20×12, 20×12. Suggested: 20 kg, aim 15, then 22.5.","form":"Align elbows with the pivot. Wrap your thumbs, keep upper arms on the pad and wrists straight. Lower under control toward straight elbows. Avoid bouncing or lifting off the pad."},
+    {"id":"wed_overhead_ext","name":"Overhead rope extension","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Triceps"],"swaps":["Rope triceps pressdown","EZ-bar overhead extension"],"note":"Last (13 Dec): 12.5×12, 12.5×15. Suggested: 12.5 kg, aim 15 both sets, then 15 kg.","form":"Face away from the cable in a staggered stance. Keep ribs down and elbows pointing forward and up. Let hands travel behind your head, then straighten your elbows. Use pressdowns if overhead work hurts."}
   ]},
   {"id":"thu","label":"Thu · Lower B","exercises":[
-    {"id":"thu_rdl","name":"Dumbbell Romanian deadlift","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"Last DB RDL (24 Nov): 25×10, 30×8, 30×5 + 25×5. Suggested: 25 kg all sets ×10, no mid-set drop.","form":"Stand tall, soften your knees and brace. Push your hips back with dumbbells close to your thighs. Stop at a strong hamstring stretch before your back rounds. Drive hips forward and stand tall without leaning back."},
-    {"id":"thu_leg_press","name":"45-degree leg press","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"Last (29 Nov): 50/side×8, 50/side×8, 40/side×8. Suggested: 50/side all sets, aim 8+, then build to 10.","form":"Set safety stops. Place both feet flat and keep knees aligned with toes. Lower until just before the pelvis starts to roll off the pad. Push evenly through both feet. Straighten smoothly without snapping your knees back."},
-    {"id":"thu_hip_thrust","name":"Machine hip thrust","sets":2,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"New exercise — pick a solid working weight","form":"Place the belt or pad across the hip crease. Set feet so shins are near vertical at the top. Keep ribs down and push through both feet. Squeeze glutes at the top. Stop before your lower back arches."},
-    {"id":"thu_rev_crunch","name":"Reverse crunch","sets":2,"reps":"10–15","kind":"isolation","load":"bw","rest":"90–120 s","note":"Last (13 Dec): 12, 12, 12 bodyweight. Suggested: aim 15s, slow.","form":"Lie on your back with hips and knees bent. Exhale and roll your belt line toward your ribs until your tailbone lifts slightly. Control the return. If your legs swing, shorten the movement."},
-    {"id":"thu_calf","name":"Standing calf raise","sets":2,"reps":"10–20","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (29 Nov): 70×12 ×3. Suggested: 70 kg, aim 15s, then add.","form":"Set the balls of both feet on the step. Keep knees nearly straight. Lower the heels to a comfortable stretch, pause, then push through the forefoot. Keep pressure at the big-toe base. Avoid bouncing or rolling out."}
+    {"id":"thu_rdl","name":"Dumbbell Romanian deadlift","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Hamstrings","Glutes"],"swaps":["Barbell Romanian deadlift","45-degree back extension"],"note":"Last DB RDL (24 Nov): 25×10, 30×8, 30×5 + 25×5. Suggested: 25 kg all sets ×10, no mid-set drop.","form":"Stand tall, soften your knees and brace. Push your hips back with dumbbells close to your thighs. Stop at a strong hamstring stretch before your back rounds. Drive hips forward and stand tall without leaning back."},
+    {"id":"thu_leg_press","name":"45-degree leg press","sets":3,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Quads","Glutes"],"swaps":["Horizontal leg press","Hack squat"],"note":"Last (29 Nov): 50/side×8, 50/side×8, 40/side×8. Suggested: 50/side all sets, aim 8+, then build to 10.","form":"Set safety stops. Place both feet flat and keep knees aligned with toes. Lower until just before the pelvis starts to roll off the pad. Push evenly through both feet. Straighten smoothly without snapping your knees back."},
+    {"id":"thu_hip_thrust","name":"Machine hip thrust","sets":2,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Glutes","Hamstrings"],"swaps":["Barbell hip thrust","Cable pull-through"],"note":"New exercise — pick a solid working weight","form":"Place the belt or pad across the hip crease. Set feet so shins are near vertical at the top. Keep ribs down and push through both feet. Squeeze glutes at the top. Stop before your lower back arches."},
+    {"id":"thu_rev_crunch","name":"Reverse crunch","sets":2,"reps":"10–15","kind":"isolation","load":"bw","rest":"90–120 s","muscles":["Abs"],"swaps":["Hanging knee raise","Captain's chair leg raise"],"note":"Last (13 Dec): 12, 12, 12 bodyweight. Suggested: aim 15s, slow.","form":"Lie on your back with hips and knees bent. Exhale and roll your belt line toward your ribs until your tailbone lifts slightly. Control the return. If your legs swing, shorten the movement."},
+    {"id":"thu_calf","name":"Standing calf raise","sets":2,"reps":"10–20","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Calves"],"swaps":["Leg-press calf raise","Seated calf raise"],"note":"Last (29 Nov): 70×12 ×3. Suggested: 70 kg, aim 15s, then add.","form":"Set the balls of both feet on the step. Keep knees nearly straight. Lower the heels to a comfortable stretch, pause, then push through the forefoot. Keep pressure at the big-toe base. Avoid bouncing or rolling out."}
   ]},
   {"id":"fri","label":"Fri · Upper C","exercises":[
-    {"id":"fri_dip","name":"Bodyweight dip","sets":3,"reps":"6–8","kind":"compound","load":"bw","rest":"2–3 min","note":"21 Dec: 8 unassisted dips, no pain, so no assisted dips needed. Primary dip day, full depth. Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 4 on a later set, finish that set with light help. Go weighted (+2.5–5 kg, 3×5–8) once you reach 3×8–10 clean full-depth dips on all sets with no shoulder or sternum discomfort.","form":"Wrap thumbs and keep wrists over the handles. Lean forward slightly, elbows moving back. Lower to full depth you can control and press back to support. Stop for pain at the front of the shoulder."},
-    {"id":"fri_chinup","name":"Bodyweight chin-up","sets":3,"reps":"4–6","kind":"compound","load":"bw","rest":"2–3 min","note":"Strict reps. Chin-ups were not retested on 21 Dec (earlier estimate 3–4). Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 3 on a later set, finish that set with light band or machine help, or lat pulldown. Go weighted (+2.5 kg, 3×5–6) once you reach 3×8 strict.","form":"Use a shoulder-width grip with palms facing you. Keep ribs down. Pull elbows toward your sides until your chin clears the bar. Lower to straight arms without swinging. Try neutral handles if more comfortable."},
-    {"id":"fri_pec_deck","name":"Pec deck","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (30 Nov): 29×12, 34×10, 34×6 + 29×4. Suggested: 34 kg all sets, aim 10–12, no drops.","form":"Set handles near mid-chest. Keep elbows slightly bent at a steady angle. Sweep upper arms together as if hugging a barrel. Return to a comfortable chest stretch. Keep your shoulders against the pad."},
-    {"id":"fri_lat_raise","name":"Cable lateral raise (per side)","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last behind-back cable (25 Nov): 2.5×12 ×3. Suggested: 2.5 kg strict, aim 15. Log per side.","form":"Stand side-on to a low pulley. Lead with a softly bent elbow just forward of your side. Keep the thumb level or slightly up. Stop near shoulder height before you lean or shrug."},
-    {"id":"fri_rev_pec","name":"Reverse pec deck","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (13 Dec, each arm): 19×14, 19×13, 19×12. Suggested: 19 kg, aim 15.","form":"Set handles near shoulder height. Rest your chest on the pad. With soft elbows, sweep the arms apart in a wide arc. Stop before the elbows bend into a row or your chest lifts."},
-    {"id":"fri_hammer","name":"Rope hammer curl","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","note":"Rope hammer curl was skipped (13 Dec). DB hammer curl last (13 Dec): 10×15, 10×15; suggested 12 kg.","form":"Hold the ends with thumbs up and palms facing each other. Keep elbows near your sides. Curl without twisting the wrists or rocking backward. Lower to a controlled stretch."},
-    {"id":"fri_pressdown","name":"Rope triceps pressdown","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","note":"New exercise — pick a solid working weight. No rope pressdown sets logged yet.","form":"Use a full grip. Keep upper arms still near your ribs. Extend elbows, letting the rope separate slightly. Keep knuckles in line with your forearms. Avoid pressing down with your body weight."}
+    {"id":"fri_dip","name":"Bodyweight dip","sets":3,"reps":"6–8","kind":"compound","load":"bw","rest":"2–3 min","muscles":["Chest","Triceps","Shoulders"],"swaps":["Assisted dip machine","Decline machine press"],"note":"21 Dec: 8 unassisted dips, no pain, so no assisted dips needed. Primary dip day, full depth. Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 4 on a later set, finish that set with light help. Go weighted (+2.5–5 kg, 3×5–8) once you reach 3×8–10 clean full-depth dips on all sets with no shoulder or sternum discomfort.","form":"Wrap thumbs and keep wrists over the handles. Lean forward slightly, elbows moving back. Lower to full depth you can control and press back to support. Stop for pain at the front of the shoulder."},
+    {"id":"fri_chinup","name":"Bodyweight chin-up","sets":3,"reps":"4–6","kind":"compound","load":"bw","rest":"2–3 min","muscles":["Back","Biceps"],"swaps":["Neutral-grip pulldown","Underhand lat pulldown"],"note":"Strict reps. Chin-ups were not retested on 21 Dec (earlier estimate 3–4). Log BW, or BW+2.5 / BW+5 once weighted. Fallback: if tiredness drops strict reps below 3 on a later set, finish that set with light band or machine help, or lat pulldown. Go weighted (+2.5 kg, 3×5–6) once you reach 3×8 strict.","form":"Use a shoulder-width grip with palms facing you. Keep ribs down. Pull elbows toward your sides until your chin clears the bar. Lower to straight arms without swinging. Try neutral handles if more comfortable."},
+    {"id":"fri_pec_deck","name":"Pec deck","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Chest"],"swaps":["Cable chest fly","Incline DB fly"],"note":"Last (30 Nov): 29×12, 34×10, 34×6 + 29×4. Suggested: 34 kg all sets, aim 10–12, no drops.","form":"Set handles near mid-chest. Keep elbows slightly bent at a steady angle. Sweep upper arms together as if hugging a barrel. Return to a comfortable chest stretch. Keep your shoulders against the pad."},
+    {"id":"fri_lat_raise","name":"Cable lateral raise (per side)","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Shoulders"],"swaps":["Dumbbell lateral raise","Machine lateral raise"],"note":"Last behind-back cable (25 Nov): 2.5×12 ×3. Suggested: 2.5 kg strict, aim 15. Log per side.","form":"Stand side-on to a low pulley. Lead with a softly bent elbow just forward of your side. Keep the thumb level or slightly up. Stop near shoulder height before you lean or shrug."},
+    {"id":"fri_rev_pec","name":"Reverse pec deck","sets":2,"reps":"12–20","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Shoulders","Back"],"swaps":["Cable rear-delt fly","Face pull"],"note":"Last (13 Dec, each arm): 19×14, 19×13, 19×12. Suggested: 19 kg, aim 15.","form":"Set handles near shoulder height. Rest your chest on the pad. With soft elbows, sweep the arms apart in a wide arc. Stop before the elbows bend into a row or your chest lifts."},
+    {"id":"fri_hammer","name":"Rope hammer curl","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Biceps"],"swaps":["Dumbbell hammer curl","Cross-body hammer curl"],"note":"Rope hammer curl was skipped (13 Dec). DB hammer curl last (13 Dec): 10×15, 10×15; suggested 12 kg.","form":"Hold the ends with thumbs up and palms facing each other. Keep elbows near your sides. Curl without twisting the wrists or rocking backward. Lower to a controlled stretch."},
+    {"id":"fri_pressdown","name":"Rope triceps pressdown","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Triceps"],"swaps":["Straight-bar pressdown","Single-arm cable pushdown"],"note":"New exercise — pick a solid working weight. No rope pressdown sets logged yet.","form":"Use a full grip. Keep upper arms still near your ribs. Extend elbows, letting the rope separate slightly. Keep knuckles in line with your forearms. Avoid pressing down with your body weight."}
   ]},
   {"id":"sat","label":"Sat · Lower C","exercises":[
-    {"id":"sat_cable_crunch","name":"Kneeling cable crunch","sets":3,"reps":"8–12","kind":"isolation","load":"kg","rest":"90–120 s","note":"New exercise — pick a solid working weight. No kneeling cable crunch logged yet.","form":"Hold the rope beside your temples and keep your hips nearly still. Breathe out as your ribs curl toward your pelvis. Pause and uncurl slowly. If your arms pull or hips rock, lighten the stack."},
-    {"id":"sat_lunge","name":"Supported reverse lunge (per leg) or light two-leg press","sets":2,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","note":"New exercise — pick a solid working weight for lunges. If you use the light two-leg press: last leg press (29 Nov) 50/side×8, 50/side×8, 40/side×8.","form":"Hold a fixed upright and step back with one foot. Keep the whole front foot planted. Let your front knee follow the toes. Push through the front leg to rise. Start with body weight. A light two-leg press can replace this."},
-    {"id":"sat_leg_curl","name":"Seated two-leg curl","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (29 Nov): 45×12 ×3. Suggested: 50 kg all sets, aim 12, no mid-set drop.","form":"Line both knees up with the machine pivot. Secure the thigh pad and place the roller just above your heels. Curl both legs together. Keep hips on the seat and resist the return."},
-    {"id":"sat_calf","name":"Standing calf raise","sets":2,"reps":"10–20","kind":"isolation","load":"kg","rest":"90–120 s","note":"Last (29 Nov): 70×12 ×3. Suggested: 70 kg, aim 15s, then add.","form":"Set the balls of both feet on the step. Keep knees nearly straight. Lower the heels to a comfortable stretch, pause, then push through the forefoot. Keep pressure at the big-toe base. Avoid bouncing or rolling out."},
-    {"id":"sat_carry","name":"Farmer carry","sets":2,"reps":"20–30 s","kind":"isolation","load":"kg","rest":"90–120 s","note":"New exercise — pick a solid working weight. Log seconds in the reps box.","unit":"s","form":"Set a clear path. Pick up the dumbbells with a braced trunk. Close the whole hand, thumbs wrapped. Stand tall, keep weights close and take short steps. Set them down before your grip starts to open."}
+    {"id":"sat_cable_crunch","name":"Kneeling cable crunch","sets":3,"reps":"8–12","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Abs"],"swaps":["Machine ab crunch","Hanging knee raise"],"note":"New exercise — pick a solid working weight. No kneeling cable crunch logged yet.","form":"Hold the rope beside your temples and keep your hips nearly still. Breathe out as your ribs curl toward your pelvis. Pause and uncurl slowly. If your arms pull or hips rock, lighten the stack."},
+    {"id":"sat_lunge","name":"Supported reverse lunge (per leg) or light two-leg press","sets":2,"reps":"8–12","kind":"compound","load":"kg","rest":"2–3 min","muscles":["Quads","Glutes"],"swaps":["Bulgarian split squat","Light two-leg press"],"note":"New exercise — pick a solid working weight for lunges. If you use the light two-leg press: last leg press (29 Nov) 50/side×8, 50/side×8, 40/side×8.","form":"Hold a fixed upright and step back with one foot. Keep the whole front foot planted. Let your front knee follow the toes. Push through the front leg to rise. Start with body weight. A light two-leg press can replace this."},
+    {"id":"sat_leg_curl","name":"Seated two-leg curl","sets":2,"reps":"10–15","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Hamstrings"],"swaps":["Lying leg curl","Single-leg seated curl"],"note":"Last (29 Nov): 45×12 ×3. Suggested: 50 kg all sets, aim 12, no mid-set drop.","form":"Line both knees up with the machine pivot. Secure the thigh pad and place the roller just above your heels. Curl both legs together. Keep hips on the seat and resist the return."},
+    {"id":"sat_calf","name":"Standing calf raise","sets":2,"reps":"10–20","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Calves"],"swaps":["Leg-press calf raise","Seated calf raise"],"note":"Last (29 Nov): 70×12 ×3. Suggested: 70 kg, aim 15s, then add.","form":"Set the balls of both feet on the step. Keep knees nearly straight. Lower the heels to a comfortable stretch, pause, then push through the forefoot. Keep pressure at the big-toe base. Avoid bouncing or rolling out."},
+    {"id":"sat_carry","name":"Farmer carry","sets":2,"reps":"20–30 s","kind":"isolation","load":"kg","rest":"90–120 s","muscles":["Abs","Back"],"swaps":["Trap-bar carry","Dead hang"],"note":"New exercise — pick a solid working weight. Log seconds in the reps box.","unit":"s","form":"Set a clear path. Pick up the dumbbells with a braced trunk. Close the whole hand, thumbs wrapped. Stand tall, keep weights close and take short steps. Set them down before your grip starts to open."}
   ]}
 ],"M":[
   {"id":"breakfast","name":"Breakfast","items":"70 g dry oats, 250 mL light milk, 100 g berries, 15 g peanut butter, 10 g whey"},
