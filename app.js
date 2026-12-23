@@ -580,7 +580,7 @@ function elapsedSec(b, t){
   var last = times[times.length - 1];
   var end = b.finishedAt || Date.now();
   var tail = (end - last) / 1000;
-  if(tail > 0 && tail <= MAX_REST_GAP_SEC) total += tail;
+  if(tail > 0 && tail <= (b.finishedAt ? MAX_REST_GAP_SEC : LATE_FINISH_SEC)) total += tail;
   return Math.max(0, total);
 }
 function elapsedText(b,t){ var s=elapsedSec(b,t); return s===null ? "0:00" : fmt(s); }
@@ -1014,6 +1014,7 @@ function renderHeader(){
     b.setAttribute("aria-current", active ? "page" : "false");
   });
   var today = dateKey();
+  if(ui.mealDate === ui.day) ui.mealDate = today;
   ui.day = today;
   if(!ui.mealDate || ui.mealDate > today) ui.mealDate = today;
   document.getElementById("dateInd").textContent = fmtDate(today);
@@ -1171,7 +1172,7 @@ function renderWorkout(){
     var doneCount = workingSets.filter(function(s){ return s.done && !invalidSet(s, def); }).length;
     var allDone = workingSets.length > 0 && doneCount === workingSets.length;
     var badgeCls = allDone ? "done" : (doneCount > 0 ? "active" : "");
-    var target = def ? def.sets+"×"+def.reps+" · rest "+def.rest+(ex.swappedFrom?" · swapped from "+ex.swappedFrom:"") : "Added exercise · rest as needed";
+    var target = def ? (ex.swappedFrom ? workingSets.length : def.sets)+"×"+def.reps+" · rest "+def.rest+(ex.swappedFrom?" · swapped from "+ex.swappedFrom:"") : "Added exercise · rest as needed";
     var prId = prSetId(ex, def, priorBestForExercise(ex.name, b));
 
     h += '<section class="ex'+(allDone?' ex-complete':'')+'" data-ex="'+esc(ex.id)+'">';
@@ -1525,7 +1526,7 @@ function renderProgressView(){
         delta = "Steady";
       }
     }
-    var sparkPts = list.filter(function(en){ return en.bestEst && last.bestEst && en.bestEst.metric === last.bestEst.metric; }).map(function(en){ return { x:en.dateKey, y:en.bestEst.score }; });
+    var sparkPts = list.filter(function(en){ return en.bestEst && last.bestEst && en.bestEst.metric === last.bestEst.metric; }).map(function(en){ return { x:en.dateKey, y:Math.round(en.bestEst.score * 10) / 10 }; });
     h += '<div class="prog-row"><div class="prog-head"><span class="prog-name">'+esc(exItem.name)+'</span><span class="prog-delta'+(flat?' flat':'')+'">'+esc(delta)+'</span></div>';
     if(last.bestEst) h += '<div class="prog-sub">'+(last.bestEst.e1rm?'Best est: ':'Best set: ')+esc(last.bestEst.label)+'</div>';
     if(sparkPts.length >= 2) h += renderSparklineSvg(sparkPts, last.bestEst && last.bestEst.e1rm ? " kg" : "");

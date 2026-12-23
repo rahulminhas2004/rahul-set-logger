@@ -63,8 +63,7 @@ button{cursor:pointer;touch-action:manipulation}
 /* Compact sticky top header (~106px max) */
 .top{
   position:sticky;top:0;z-index:20;
-  background:rgba(9,11,16,.93);
-  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  background:var(--bg);
   padding:calc(8px + env(safe-area-inset-top)) 14px 8px;
   border-bottom:1px solid var(--line);
 }
@@ -140,7 +139,7 @@ select{
 }
 #storageAlert[hidden],#updateBar[hidden]{display:none}
 #updateBar{
-  max-width:632px;margin:8px auto 0;padding:8px 8px 8px 14px;font-size:13.5px;
+  width:calc(100% - 28px);max-width:632px;margin:8px auto 0;padding:8px 8px 8px 14px;font-size:13.5px;
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   background:var(--blue-soft);border:1px solid rgba(108,184,255,.3);border-radius:12px;color:#c2e0ff;
 }
@@ -151,8 +150,7 @@ select{
 /* Fixed bottom navigation bar */
 .tabs{
   position:fixed;left:0;right:0;bottom:0;z-index:25;
-  background:rgba(12,15,22,.95);
-  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  background:#0c0f16;
   border-top:1px solid var(--line);
   padding:5px 8px calc(6px + env(safe-area-inset-bottom));
   display:flex;justify-content:center;gap:4px;
@@ -418,8 +416,10 @@ pre.log{
 .hitem ul{margin:9px 0 0;padding-left:18px;font-size:13.5px;line-height:1.5;color:var(--text-soft);overflow-wrap:anywhere}
 
 /* Activity heatmap & Muscle coverage & Sparklines */
-.heatmap{display:grid;grid-template-columns:repeat(12,1fr);gap:4px;margin-top:8px}
-.hcell{aspect-ratio:1;border-radius:4px;background:var(--surface2);border:1px solid var(--line)}
+.heatmap{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin-top:8px}
+/* Safari sizes empty aspect-ratio cells from the row, so padding sets the height. */
+.hcell::before{content:"";display:block;padding-top:100%}
+.hcell{min-width:0;border-radius:4px;background:var(--surface2);border:1px solid var(--line)}
 .hcell.meal{background:rgba(108,184,255,.28);border-color:rgba(108,184,255,.45)}
 .hcell.work{background:var(--green);border-color:var(--green)}
 .hcell.today{box-shadow:0 0 0 1.5px var(--text)}
@@ -499,17 +499,18 @@ body:has(#nl-badge-frame) .tabs{padding-bottom:calc(6px + var(--badge))}
 body:has(#nl-badge-frame) .modal-backdrop{padding-bottom:calc(12px + var(--badge))}
 
 @media(max-width:460px){
+  .hitem .t{flex-direction:column}
+  .hitem .t-acts{width:100%}
+  .hitem .t-acts .btn{flex:1}
   .brand-sub{display:none}
 }
 @media(max-width:360px){
+  h1{font-size:15.5px}
   .top,.toolbar,main{padding-inline:8px}
   .pickers select:first-child{flex-basis:100px}
   .ex{padding-inline:8px}
   .big3>div{padding:9px 2px}
   .stat .l{font-size:10px}
-  .hitem .t{flex-direction:column}
-  .hitem .t-acts{width:100%}
-  .hitem .t-acts .btn{flex:1}
 }
 @media(max-height:520px){
   .top{position:static}
