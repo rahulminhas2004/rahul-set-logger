@@ -3,11 +3,25 @@
 var KEY = "rahul_set_logger_v1";
 var SESSIONS = DATA.S, MEALS = DATA.M;
 var DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-var SESSION_ORDER = { mon:1, tue:2, wed:3, thu:4, fri:5, sat:6 };
 var MUSCLE_LIST = ["Chest","Back","Quads","Hamstrings","Glutes","Shoulders","Biceps","Triceps","Calves","Abs"];
 var MAX_REST_GAP_SEC = 45 * 60;
+// Finishing later than this after the last set means Finish was forgotten.
+var LATE_FINISH_SEC = 5 * 60;
+var CYCLE_GAP_DAYS = 28;
+var DEFAULT_BODY_MASS_KG = 75;
 var MAX_WEIGHT_KG = 1000;
 var MAX_REPS = 10000;
+// Swaps that are not loaded in plain kg. On an assisted machine the number
+// on the stack is help, so it must count down from body mass, not up.
+var SWAP_LOADS = {
+  "Assisted pull-up machine":"assist",
+  "Assisted dip machine":"assist",
+  "Hanging knee raise":"bw",
+  "Captain's chair leg raise":"bw",
+  "45-degree back extension":"bw",
+  "Bulgarian split squat":"bw",
+  "Dead hang":"bw"
+};
 
 function uid(p){ return p + Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
@@ -68,7 +82,7 @@ function getPrefs(){
 // ---------- state ----------
 function fresh(){
   return {
-    v:1, week:"1", sessionId:todaySessionId(), tab:"workout",
+    v:1, week:"1", sessionId:todaySessionId(), tab:"workout", openedDay:dateKey(),
     books:{}, mealsByDate:{}, bodyweightByDate:{}, prefs:defaultPrefs(), history:[]
   };
 }
@@ -102,7 +116,7 @@ function parseBackup(raw){
       if(draft) uniqueIds(e.sets);
       e.sets.forEach(function(row){
         check(object(row) && typeof row.done==="boolean" && typeof row.reps==="string" && typeof row.weight==="string");
-        check(stamp(row.doneAt) && stamp(row.restBefore) && stamp(row.restStartAt));
+        check(stamp(row.doneAt) && stamp(row.restBefore) && stamp(row.restStartAt) && stamp(row.prevDoneAt) && stamp(row.prevRestStartAt));
         check(row.kind==null || ["working","warmup","drop"].includes(row.kind));
         check(row.rir==null || typeof row.rir==="string");
       });
@@ -117,6 +131,7 @@ function parseBackup(raw){
   check(object(data) && data.v===1 && validKey(data.week+":"+data.sessionId));
   check(["workout","meals","history","summary"].includes(data.tab));
   check(object(data.books) && object(data.mealsByDate) && Array.isArray(data.history));
+  check(data.openedDay==null || validDay(data.openedDay));
   if(data.bodyweightByDate != null){
     check(object(data.bodyweightByDate));
     Object.keys(data.bodyweightByDate).forEach(function(k){
@@ -291,6 +306,13 @@ function book(create){
 
 function defOf(ex, sessId){
   if(!ex || ex.custom) return null;
+  var def = programDef(ex, sessId);
+  if(!def || !ex.swappedFrom) return def;
+  // A swap keeps the slot's sets, reps, rest and muscles, but not the
+  // original exercise's cues or the way its load is entered.
+  return Object.assign({}, def, { name:ex.name, load:SWAP_LOADS[ex.name]||"kg", note:null, form:null });
+}
+function programDef(ex, sessId){
   var s = sessionById(sessId || state.sessionId);
   if(ex.defId){
     for(var i=0;i<s.exercises.length;i++) if(s.exercises[i].id===ex.defId) return s.exercises[i];
@@ -339,7 +361,7 @@ function parseLoad(row, def){
   if(raw.length > 24) return null;
   var w = raw.toLowerCase();
   if(!w && def && def.load==="bw") w="bw";
-  if(w==="bw" || w==="bodyweight") return { label:"BW", kg:0, bw:true, perSide:false };
+  if(w==="bw" || w==="bodyweight") return { label:"BW", kg:0, signed:0, bw:true, perSide:false };
 
   var perSide = false;
   var sideMatch = /\s*(?:\/\s*(?:side|hand)|per\s+(?:side|hand)|each)\s*$/i;
@@ -360,13 +382,14 @@ function parseLoad(row, def){
   var kg = Number(m[2]);
   if(!Number.isFinite(kg) || kg < 0 || kg > MAX_WEIGHT_KG) return null;
   if(perSide && m[1]) return null;
+  if(def && def.load==="assist" && !m[1] && !perSide) return { label:"BW-"+kg, kg:0, signed:-kg, bw:true, perSide:false };
   if(!m[1]){
     return perSide
-      ? { label:kg+"/side", kg:kg, bw:false, perSide:true }
-      : { label:kg+" kg", kg:kg, bw:false, perSide:false };
+      ? { label:kg+"/side", kg:kg, signed:kg, bw:false, perSide:true }
+      : { label:kg+" kg", kg:kg, signed:kg, bw:false, perSide:false };
   }
-  if(m[1].endsWith("-")) return { label:"BW-"+kg, kg:0, bw:true, perSide:false };
-  return { label:"BW+"+kg, kg:kg, bw:true, perSide:false };
+  if(m[1].endsWith("-")) return { label:"BW-"+kg, kg:0, signed:-kg, bw:true, perSide:false };
+  return { label:"BW+"+kg, kg:kg, signed:kg, bw:true, perSide:false };
 }
 
 function invalidSet(s, def){
@@ -380,19 +403,35 @@ function invalidSet(s, def){
   if(!load || !Number.isFinite(load.kg * Number(reps))){
     if(rawW.length > 24 || Number(rawW.replace(/[^\d.]/g,"")) > MAX_WEIGHT_KG)
       return { field:"weight", message:"Enter a weight up to "+MAX_WEIGHT_KG+" kg (e.g. 70, 50/side, BW+5)." };
+    if(def && def.load==="assist") return { field:"weight", message:"Enter the machine's assistance in kg, e.g. 20." };
     return { field:"weight", message:"Enter kg (e.g. 50 or 50/side), BW, BW+5 or BW-5." };
   }
   return null;
 }
 
-function e1rmOf(s, def){
+// Any fixed body mass ranks bodyweight sets in the right order, so one value
+// is used for every date. Otherwise gaining weight alone would set records.
+function bodyMass(){
+  var map = state.bodyweightByDate || {};
+  var keys = Object.keys(map).sort();
+  return keys.length ? map[keys[keys.length - 1]] : DEFAULT_BODY_MASS_KG;
+}
+// Scores are only comparable within one metric. Per-side and total loads stay
+// apart because the bar or sled weight is unknown.
+function strengthOf(s, def){
   var load = parseLoad(s, def);
   var reps = Number(s.reps);
   if(!load || !Number.isFinite(reps) || reps < 1) return null;
-  if(def && def.unit === "s") return { metric:"time", score:reps, label:reps+" s" };
+  var mass = Math.max(0, bodyMass() + load.signed);
+  var factor = reps === 1 ? 1 : 1 + reps / 30;
+  if(def && def.unit === "s"){
+    var held = load.bw ? mass : load.kg;
+    return { metric:load.bw ? "bwtime" : (load.perSide ? "sidetime" : "time"), score:(held || 1) * reps, label:load.label+" × "+reps+" s" };
+  }
+  if(load.bw) return { metric:"bw", score:mass * factor, label:load.label+"×"+reps };
   if(load.kg > 0){
-    var est = reps === 1 ? load.kg : Math.round(load.kg * (1 + reps / 30) * 10) / 10;
-    return { metric:"e1rm", score:est, label:est+(load.perSide?"/side":" kg")+" e1RM" };
+    var est = Math.round(load.kg * factor * 10) / 10;
+    return { metric:load.perSide ? "side" : "kg", score:est, label:est+(load.perSide?"/side":" kg")+" e1RM", e1rm:est };
   }
   return { metric:"reps", score:reps, label:reps+" reps" };
 }
@@ -402,17 +441,29 @@ function volumeText(n){
 }
 
 function isWarmup(s){ return s && s.kind === "warmup"; }
+// A blank weight shows the previous set's weight as its placeholder, and ticking
+// the set logs what was shown. Warm-up weights never carry into working sets.
+function carriedWeight(ex, s){
+  var found = "";
+  for(var i = 0; i < ex.sets.length && ex.sets[i] !== s; i++){
+    if(isWarmup(ex.sets[i]) === isWarmup(s) && ex.sets[i].weight.trim()) found = ex.sets[i].weight.trim();
+  }
+  return found;
+}
+function asShown(ex, s){
+  return s.weight.trim() ? s : Object.assign({}, s, { weight:carriedWeight(ex, s) });
+}
 
 function totals(b, sessId){
   var t={ volume:0, bwSets:0, done:0, planned:0, warmupsDone:0, exercisesDone:0, rests:[], firstDone:null, lastDone:null, invalid:0, unticked:0, untickedList:[], prs:0 };
   b.exercises.forEach(function(ex){
     var def = defOf(ex, sessId), any=false;
-    var priorBest = priorBestForExercise(ex.name, b);
+    if(prSetId(ex, def, priorBestForExercise(ex.name, b))) t.prs++;
     ex.sets.forEach(function(s, idx){
       var wu = isWarmup(s);
       if(!wu) t.planned++;
       if(!s.done){
-        if(s.reps.trim() || s.weight.trim()){
+        if(s.reps.trim()){
           t.unticked++;
           t.untickedList.push(ex.name+" (set "+(idx+1)+")");
         }
@@ -430,7 +481,6 @@ function totals(b, sessId){
       var load=parseLoad(s,def);
       if(load.bw) t.bwSets++;
       if(!def || def.unit!=="s") t.volume += load.kg * Number(s.reps);
-      if(isSetPR(s, def, priorBest)) t.prs++;
     });
     if(any) t.exercisesDone++;
   });
@@ -447,16 +497,39 @@ function setText(s, ex, def){
   return base;
 }
 
-function linkedHistoryEntry(b){
+function linkedEntryFor(b, key){
   if(!b) return null;
   if(b.savedHistoryId){
     return state.history.find(function(h){ return h.id===b.savedHistoryId; }) || null;
   }
-  if(!("savedHistoryId" in b)){
-    var dk = workoutDate(b, totals(b));
-    return state.history.find(function(h){ return h.bookKey===bkey() && h.dateKey===dk; }) || null;
+  if(!("savedHistoryId" in b) && b.logDate){
+    return state.history.find(function(h){ return h.bookKey===key && h.dateKey===b.logDate; }) || null;
   }
   return null;
+}
+function linkedHistoryEntry(b){ return linkedEntryFor(b, bkey()); }
+
+function exercisesSignature(list){
+  return JSON.stringify((list||[]).map(function(e){
+    return [e.name, (e.sets||[]).map(function(s){ return [s.reps, s.weight, s.done, s.kind||"working", s.rir||""]; })];
+  }));
+}
+function hasUnsavedWork(b, key){
+  if(!b || !hasAnyUserData(b)) return false;
+  var linked = linkedEntryFor(b, key);
+  if(linked) return exercisesSignature(b.exercises) !== exercisesSignature(linked.exercises);
+  return b.exercises.some(function(ex){
+    return ex.custom || ex.swappedFrom || ex.sets.some(function(s){ return s.done || s.reps.trim() || s.weight.trim(); });
+  });
+}
+// Opened again on a later day, so ticks are corrections, not live sets.
+function isPastWorkout(b){
+  return !!b.logDate && b.logDate !== dateKey() && (!b.lastDoneAt || (Date.now() - b.lastDoneAt)/1000 > MAX_REST_GAP_SEC);
+}
+function finishBook(b){
+  if(b.finishedAt) return;
+  var now = Date.now();
+  b.finishedAt = b.lastDoneAt && (now - b.lastDoneAt)/1000 > LATE_FINISH_SEC ? b.lastDoneAt : now;
 }
 
 function syncTiming(b){
@@ -478,8 +551,9 @@ function syncTiming(b){
   b.lastDoneAt = last;
   var linked = linkedHistoryEntry(b);
   if(last===null){
-    b.startedAt = b.finishedAt = b.restStart = null;
-    b.logDate = linked ? linked.dateKey : null;
+    var undone = b.exercises.some(function(e){ return e.sets.some(function(s){ return s.prevDoneAt && b.logDate===dateKey(new Date(s.prevDoneAt)); }); });
+    b.startedAt = b.restStart = null;
+    if(!undone || b.logDate===dateKey()){ b.finishedAt = null; b.logDate = linked ? linked.dateKey : null; }
   } else {
     b.startedAt = done[0].doneAt;
     if(!b.logDate){
@@ -506,7 +580,7 @@ function elapsedSec(b, t){
   var last = times[times.length - 1];
   var end = b.finishedAt || Date.now();
   var tail = (end - last) / 1000;
-  if(tail > 0 && tail <= MAX_REST_GAP_SEC) total += tail;
+  if(tail > 0 && tail <= (b.finishedAt ? MAX_REST_GAP_SEC : LATE_FINISH_SEC)) total += tail;
   return Math.max(0, total);
 }
 function elapsedText(b,t){ var s=elapsedSec(b,t); return s===null ? "0:00" : fmt(s); }
@@ -525,36 +599,53 @@ function lastRestTarget(b){
   return target;
 }
 
-function weekSessionsSaved(week){
-  var seen={};
-  state.history.forEach(function(h){ if(String(h.week)===String(week)) seen[h.sessionId]=true; });
-  return Object.keys(seen).length;
+function daysBetween(a, b){ return Math.round((Date.parse(b+"T12:00:00Z") - Date.parse(a+"T12:00:00Z")) / 86400000); }
+function historyTime(h){
+  var last = 0;
+  (h.exercises||[]).forEach(function(e){ (e.sets||[]).forEach(function(s){ if(s.done && s.doneAt > last) last = s.doneAt; }); });
+  return last || h.savedAt || 0;
 }
-
 function compareHistoryChron(a, b){
   if(a.dateKey !== b.dateKey) return a.dateKey < b.dateKey ? -1 : 1;
-  var wa = Number(a.week)||0, wb = Number(b.week)||0;
-  if(wa !== wb) return wa - wb;
-  var sa = SESSION_ORDER[a.sessionId]||0, sb = SESSION_ORDER[b.sessionId]||0;
-  if(sa !== sb) return sa - sb;
-  return (a.savedAt||0) - (b.savedAt||0);
+  return historyTime(a) - historyTime(b);
+}
+
+// The eight weeks can be run more than once. A big step back in week number, or
+// the same session weeks later, starts a new run of the program.
+function weekHistory(week, b){
+  var linked = linkedHistoryEntry(b);
+  var list = state.history.slice();
+  var draft = !linked && b && b.logDate && b.lastDoneAt ? { id:"draft", draft:true, week:state.week, bookKey:bkey(), dateKey:b.logDate, savedAt:b.lastDoneAt } : null;
+  if(draft) list.push(draft);
+  list.sort(compareHistoryChron);
+  var run = 0, prevWeek = null, seen = {}, target = null;
+  var anchor = draft || linked;
+  if(anchor && String(anchor.week)!==String(week)) anchor = null;
+  var runs = list.map(function(h){
+    var w = Number(h.week)||1;
+    if(prevWeek!==null && (prevWeek - w >= 4 || (seen[h.bookKey] && daysBetween(seen[h.bookKey], h.dateKey) >= CYCLE_GAP_DAYS))){ run++; seen = {}; }
+    seen[h.bookKey] = h.dateKey;
+    prevWeek = w;
+    if(anchor ? h===anchor : String(h.week)===String(week)) target = run;
+    return run;
+  });
+  return list.filter(function(h, i){ return runs[i]===target && !h.draft && String(h.week)===String(week); });
+}
+function weekSessionsSaved(week, b){
+  return new Set(weekHistory(week, b).map(function(h){ return h.sessionId; })).size;
 }
 
 function normName(n){ return String(n||"").replace(/\s*\(.*?\)\s*/g," ").trim().toLowerCase(); }
 
+// "Before" is decided by when a workout happened, never by its week number, so
+// sessions done out of order and repeat runs of the program still count.
 function isPriorHistory(h, currentBook){
-  var curWeek = Number(state.week)||1;
-  var curOrd = SESSION_ORDER[state.sessionId]||1;
-  var curLinked = linkedHistoryEntry(currentBook);
-  var curLogDate = currentBook && currentBook.logDate ? currentBook.logDate : null;
-  if(curLinked && h.id === curLinked.id) return false;
-  if(h.bookKey === bkey() && curLogDate && h.dateKey === curLogDate) return false;
-  var hw = Number(h.week)||1;
-  var ho = SESSION_ORDER[h.sessionId]||1;
-  if(hw > curWeek) return false;
-  if(hw === curWeek && ho > curOrd) return false;
-  if(curLogDate && h.dateKey > curLogDate) return false;
-  return true;
+  var linked = linkedHistoryEntry(currentBook);
+  if(linked && h.id === linked.id) return false;
+  var day = currentBook && currentBook.logDate;
+  if(!day) return true;
+  if(h.dateKey !== day) return h.dateKey < day;
+  return !currentBook.startedAt || historyTime(h) <= currentBook.startedAt;
 }
 
 function lastFromHistoryLoose(name, currentBook){
@@ -576,68 +667,72 @@ function lastFromHistoryLoose(name, currentBook){
 }
 
 function priorBestForExercise(name, currentBook){
-  var best = null;
+  var best = {};
   var targetNorm = normName(name);
   state.history.forEach(function(h){
-    if(!isPriorHistory(h, currentBook)) return;
     (h.exercises||[]).forEach(function(e){
-      if(normName(e.name) !== targetNorm) return;
+      if(normName(e.name) !== targetNorm || !isPriorHistory(h, currentBook)) return;
       (e.sets||[]).forEach(function(s){
         if(!s.done || isWarmup(s)) return;
-        var est = e1rmOf(s, e.def||null);
-        if(!est) return;
-        if(!best || (est.metric === best.metric && est.score > best.score)){
-          best = est;
-        }
+        var est = strengthOf(s, e.def||null);
+        if(est && !(best[est.metric] >= est.score)) best[est.metric] = est.score;
       });
     });
   });
   return best;
 }
 
-function isSetPR(s, def, priorBest){
-  if(!priorBest || !s.done || isWarmup(s) || invalidSet(s, def)) return false;
-  var cur = e1rmOf(s, def);
-  return !!(cur && cur.metric === priorBest.metric && cur.score > priorBest.score + 0.01);
+// One record per exercise: the best set of the day, if it beats all history.
+function prSetId(ex, def, prior){
+  var top = null;
+  ex.sets.forEach(function(s){
+    if(!s.done || isWarmup(s) || invalidSet(s, def)) return;
+    var cur = strengthOf(s, def);
+    if(!cur || prior[cur.metric]==null || cur.score <= prior[cur.metric] + 0.01) return;
+    var gain = cur.score / prior[cur.metric];
+    if(!top || gain > top.gain) top = { id:s.id, gain:gain };
+  });
+  return top && top.id;
 }
 
-// Double-progression engine inspired by openGym / Alpha Progression / Liftosaur
+function bwLabel(signed){ return "BW"+(signed>0?"+":"")+(signed||""); }
+
+// Double progression: earn every rep in the range on every set, then add load.
 function progressionCue(def, lh){
-  if(!def || !lh || !lh.done || !lh.done.length) return "";
+  if(!def || !lh || !lh.done.length) return "";
   var range = parseRepRange(def.reps);
   if(!range) return "";
-  var repsArr = [], maxKg = 0, perSide = false, lastLabel = "";
-  lh.done.forEach(function(s){
-    var r = Number(s.reps)||0;
-    if(r > 0) repsArr.push(r);
-    var ld = parseLoad(s, lh.e.def || def);
-    if(ld){
-      if(ld.kg >= maxKg){ maxKg = ld.kg; perSide = !!ld.perSide; lastLabel = ld.label; }
-    }
-  });
-  if(!repsArr.length) return "";
-  var minReps = Math.min.apply(null, repsArr);
-  var allTop = repsArr.every(function(r){ return r >= range.max; });
-  var allIn = repsArr.every(function(r){ return r >= range.min; });
+  var lhDef = lh.e.def || def;
+  var straight = lh.done.filter(function(s){ return s.kind !== "drop"; });
+  if(!straight.length) straight = lh.done;
+  var sets = straight.map(function(s){ return { reps:Number(s.reps)||0, load:parseLoad(s, lhDef) }; })
+    .filter(function(x){ return x.reps > 0 && x.load; });
+  if(!sets.length) return "";
+  var top = sets.reduce(function(a, x){ return x.load.signed > a.load.signed ? x : a; }).load;
+  var planned = (lh.e.sets||[]).filter(function(s){ return !isWarmup(s) && s.kind !== "drop"; }).length;
+  var split = lh.e.defId && lh.h.exercises.filter(function(e){ return e.defId === lh.e.defId; }).length > 1;
+  var needed = split ? def.sets||1 : Math.min(def.sets||1, planned||1);
+  var minReps = Math.min.apply(null, sets.map(function(x){ return x.reps; }));
+  var sameLoad = sets.every(function(x){ return x.load.signed === top.signed && x.load.perSide === top.perSide; });
+  var allTop = minReps >= range.max;
+  var unit = def.unit === "s" ? " s" : " reps";
 
-  if(def.unit === "s"){
-    if(allTop) return "Next target: all sets hit "+range.max+" s — try +2.5 kg or longer hold.";
-    return "Next target: hold "+(lastLabel||"same load")+" and build to "+range.max+" s.";
-  }
-  if(def.load === "bw" && maxKg === 0){
-    if(minReps >= 8) return "Next target: 8+ strict reps across sets — ready to add BW+2.5 kg.";
-    if(allTop) return "Next target: hit "+range.max+" reps all sets — aim for "+(range.max+1)+" reps or BW+2.5.";
+  if(sets.length < needed) return "Next target: complete all "+needed+" sets at "+top.label+" before adding load.";
+  if(allTop && !sameLoad) return "Next target: use "+top.label+" for every set.";
+  if(top.bw && top.signed === 0 && def.unit !== "s"){
+    var ready = Math.max(8, range.max);
+    if(minReps >= ready) return "Next target: "+ready+"+ strict reps on every set — ready for BW+2.5 kg.";
+    if(allTop) return "Next target: hit "+range.max+" reps on every set — build to "+ready+" before adding weight.";
     return "Next target: push strict reps toward "+range.max+" (last lowest set: "+minReps+").";
   }
-  if(maxKg > 0){
-    var step = def.kind === "isolation" ? 1.25 : 2.5;
-    var nextWt = Math.round((maxKg + step) * 100) / 100;
-    var wtUnit = perSide ? "/side" : " kg";
-    if(allTop) return "Next target: hit "+range.max+" reps all sets — progress to "+nextWt+wtUnit+".";
-    if(allIn) return "Next target: hold "+lastLabel+" and push reps toward "+range.max+".";
-    return "Next target: hold "+lastLabel+" and rebuild clean reps inside "+def.reps+".";
+  if(allTop){
+    var next = Math.round((top.signed + (def.kind === "isolation" && !top.bw && def.unit !== "s" ? 1.25 : 2.5)) * 100) / 100;
+    if(top.bw && top.signed < 0) next = Math.min(0, next);
+    var nextLabel = top.bw ? (next === 0 ? "strict BW" : bwLabel(next)+" kg") : next+(top.perSide?"/side":" kg");
+    return "Next target: hit "+range.max+unit+" on every set — progress to "+nextLabel+".";
   }
-  return "";
+  if(minReps >= range.min) return "Next target: hold "+top.label+" and push "+(def.unit==="s"?"":"reps ")+"toward "+range.max+(def.unit==="s"?" s":"")+".";
+  return "Next target: hold "+top.label+" and rebuild clean "+(def.unit==="s"?"holds":"reps")+" inside "+def.reps+".";
 }
 
 function extractSuggestion(note){
@@ -653,7 +748,7 @@ function logText(b, meals, opts){
   var sess = opts.session || sessionById(state.sessionId);
   var lines = ["Log this workout: Week "+(opts.week||state.week)+" · "+sess.label+(opts.date?" · "+fmtDate(opts.date):"")];
   b.exercises.forEach(function(ex){
-    var def = opts.defs ? (opts.defs[ex.defId] || opts.defs[ex.defName] || ex.def || null) : defOf(ex);
+    var def = opts.defs ? (ex.def || opts.defs[ex.defId] || opts.defs[ex.defName] || null) : defOf(ex);
     var done = ex.sets.filter(function(s){ return s.done; });
     if(!done.length) return;
     lines.push("- "+ex.name+": "+done.map(function(s){ return setText(s,ex,def); }).join(", "));
@@ -706,7 +801,7 @@ function mealsDayText(dk, meals){
 
 function csvEsc(v){
   var s = String(v==null?"":v);
-  return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
+  return /[",\r\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
 }
 function exportHistoryCsv(){
   var rows = [["date","week","session","exercise","set_number","set_type","reps","weight","volume_kg","e1rm_kg","rir","rest_sec"].join(",")];
@@ -719,17 +814,18 @@ function exportHistoryCsv(){
         if(!s.done) return;
         var ld = parseLoad(s, def);
         var vol = (ld && (!def || def.unit!=="s") && !isWarmup(s)) ? (ld.kg * Number(s.reps)) : 0;
-        var est = e1rmOf(s, def);
+        var est = strengthOf(s, def);
         rows.push([
           h.dateKey, h.week, sessLabel, ex.name, idx+1, s.kind||"working",
           s.reps, ld ? ld.label : s.weight, vol,
-          est && est.metric==="e1rm" ? est.score : "",
+          est && est.e1rm ? est.e1rm : "",
           s.rir||"", s.restBefore!=null ? s.restBefore : ""
         ].map(csvEsc).join(","));
       });
     });
   });
-  return rows.join("\n");
+  // Excel reads the file as UTF-8 only when it starts with a byte order mark.
+  return "\ufeff" + rows.join("\r\n");
 }
 
 function copyText(text, cb){
@@ -751,20 +847,38 @@ function copyText(text, cb){
 }
 
 // ---------- Rest Alert (Beep + Screen Flash) & Wake Lock ----------
-var wakeLockSentinel = null;
+var wakeLockSentinel = null, wakeLockPending = false;
 function syncWakeLock(){
   var prefs = getPrefs();
   var b = book(false);
-  var need = prefs.wakeLock && state.tab === "workout" && document.visibilityState === "visible" && !b.finishedAt && !!b.startedAt;
-  if(need && navigator.wakeLock && navigator.wakeLock.request && !wakeLockSentinel){
+  var need = prefs.wakeLock && state.tab === "workout" && document.visibilityState === "visible" && !b.finishedAt &&
+    !!b.restStart && (Date.now() - b.restStart)/1000 < MAX_REST_GAP_SEC;
+  if(need && navigator.wakeLock && navigator.wakeLock.request && !wakeLockSentinel && !wakeLockPending){
+    wakeLockPending = true;
     navigator.wakeLock.request("screen").then(function(s){
       wakeLockSentinel = s;
       s.addEventListener("release", function(){ wakeLockSentinel = null; });
-    }).catch(function(){});
+    }).catch(function(){}).then(function(){ wakeLockPending = false; });
   } else if(!need && wakeLockSentinel){
     wakeLockSentinel.release().catch(function(){});
     wakeLockSentinel = null;
   }
+}
+
+// iOS only lets sound play from an audio context that a tap has started, so the
+// tick that starts the rest timer also readies the chime.
+var audioCtx = null;
+function primeAudio(){
+  if(!getPrefs().restSound) return;
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return;
+    if(!audioCtx || audioCtx.state === "closed") audioCtx = new AC();
+    if(audioCtx.state !== "running"){
+      var p = audioCtx.resume();
+      if(p && p.catch) p.catch(function(){});
+    }
+  } catch(_){}
 }
 
 function triggerRestAlert(){
@@ -777,9 +891,9 @@ function triggerRestAlert(){
   }
   if(prefs.restSound){
     try {
-      var AC = window.AudioContext || window.webkitAudioContext;
-      if(!AC) return;
-      var ctx = new AC();
+      primeAudio();
+      var ctx = audioCtx;
+      if(!ctx || ctx.state !== "running") return;
       var now = ctx.currentTime;
       [880, 1174.66].forEach(function(freq, i){
         var osc = ctx.createOscillator(), gain = ctx.createGain();
@@ -792,7 +906,6 @@ function triggerRestAlert(){
         osc.start(now + i * 0.16);
         osc.stop(now + i * 0.16 + 0.2);
       });
-      setTimeout(function(){ ctx.close().catch(function(){}); }, 700);
     } catch(_){}
   }
 }
@@ -859,6 +972,8 @@ var ui = {
   mealDate:dateKey(),
   histView:"sessions",
   newExDraft:"",
+  bwError:"",
+  bwDraft:"",
   lastToggle:null,
   pendingSync:false,
   restAlertedFor:null,
@@ -899,6 +1014,7 @@ function renderHeader(){
     b.setAttribute("aria-current", active ? "page" : "false");
   });
   var today = dateKey();
+  if(ui.mealDate === ui.day) ui.mealDate = today;
   ui.day = today;
   if(!ui.mealDate || ui.mealDate > today) ui.mealDate = today;
   document.getElementById("dateInd").textContent = fmtDate(today);
@@ -914,10 +1030,12 @@ function updateStats(){
   var restBtn = document.getElementById("restStat");
   restBtn.disabled = !!b.finishedAt;
   var restSec = b.restStart ? Math.max(0, ((b.finishedAt || now) - b.restStart)/1000) : 0;
-  var restTxt = b.restStart ? fmt(restSec) : "0:00";
+  var idle = restSec > MAX_REST_GAP_SEC;
+  if(idle) restSec = 0;
+  var restTxt = fmt(restSec);
   var target = lastRestTarget(b);
   var restReady = !!b.restStart && !b.finishedAt && restSec >= target.min;
-  var restPct = b.restStart ? Math.min(100, (restSec / Math.max(1, target.min)) * 100) : 0;
+  var restPct = Math.min(100, (restSec / Math.max(1, target.min)) * 100);
 
   if(restReady && ui.restAlertedFor !== b.restStart){
     ui.restAlertedFor = b.restStart;
@@ -926,13 +1044,9 @@ function updateStats(){
 
   document.getElementById("restV").textContent = restTxt;
   var restL = document.getElementById("restL");
-  restL.textContent = b.finishedAt ? "Rest · finished" : (restReady ? "Rest · ready ("+fmt(target.min)+"+)" : "Rest · tap to reset");
+  restL.textContent = b.finishedAt ? "Rest · finished" : (restReady ? "Rest · ready ("+fmt(target.min)+"+)" : (idle || !b.restStart ? "Rest · tap to start" : "Rest · tap to reset"));
   restBtn.classList.toggle("rest-ready", restReady);
-  restBtn.setAttribute("aria-label",
-    "Rest timer " + restTxt +
-    (restReady ? ", target rest reached" : "") +
-    (b.finishedAt ? ", workout finished" : ", tap to reset")
-  );
+  restBtn.setAttribute("aria-label", "Rest timer " + restTxt + " " + restL.textContent);
   var bar = document.getElementById("restBar");
   if(bar) bar.style.width = restPct + "%";
 
@@ -945,13 +1059,30 @@ function updateStats(){
   if(e) e.textContent = elapsedText(b,t);
 }
 
+var modalOpener = null;
 function renderModal(){
+  var wasOpen = !modalBackdrop.hidden;
+  var active = document.activeElement;
+  var keep = wasOpen && modalSheet.contains(active) ? { act:active.dataset.act, v:active.dataset.v, k:active.dataset.k } : null;
+  Array.prototype.forEach.call(document.body.children, function(el){
+    if(el !== modalBackdrop && !/^(SCRIPT|IFRAME)$/.test(el.tagName)) el.inert = !!ui.modal;
+  });
   if(!ui.modal){
     modalBackdrop.hidden = true;
     modalSheet.innerHTML = "";
+    if(wasOpen && modalOpener) modalOpener.focus();
+    modalOpener = null;
     return;
   }
+  if(!wasOpen) modalOpener = active;
   modalBackdrop.hidden = false;
+  drawModal();
+  var target = keep && active.id && document.getElementById(active.id) || keep && Array.prototype.find.call(modalSheet.querySelectorAll("button"), function(el){
+    return el.dataset.act===keep.act && el.dataset.v===keep.v && el.dataset.k===keep.k;
+  });
+  (target || modalSheet.querySelector('[data-act="closemodal"]')).focus({ preventScroll:true });
+}
+function drawModal(){
   if(ui.modal === "plates"){
     var targetVal = parseFloat(String(ui.plateTarget).replace(",",".")) || 0;
     var calc = calcPlatesPerSide(targetVal, ui.plateBar, ui.platePerSide);
@@ -1008,7 +1139,10 @@ function renderWorkout(){
   var showRir = !!getPrefs().showRir;
   var logDay = workoutDate(b, t);
   if(b.logDate && logDay !== dateKey()){
-    h += '<div class="banner info">Editing session from <b>'+esc(fmtDate(logDay))+'</b>. To start a fresh workout, save this one to History and clear it, or switch week/session.</div>';
+    var unsaved = hasUnsavedWork(b, bkey());
+    h += '<div class="banner '+(unsaved?'warn':'info')+'">'+(unsaved
+      ? 'This workout from <b>'+esc(fmtDate(logDay))+'</b> has changes that are not in History yet. Save it before starting a new one.<div class="banner-actions"><button class="btn sm" id="saveOld">Review and save</button> <button class="btn sm" id="clearOld">Clear it</button></div>'
+      : 'This is your saved workout from <b>'+esc(fmtDate(logDay))+'</b>. Edits here update that entry.<div class="banner-actions"><button class="btn sm" id="startFresh">Start a new workout</button></div>')+'</div>';
   }
 
   // Session muscle preview pills (shows which muscles today hits & lights them emerald once trained)
@@ -1028,8 +1162,8 @@ function renderWorkout(){
     }).join("")+'</div>';
   }
 
-  var upper = ["mon","wed","fri"].includes(sess.id);
-  h += '<p class="hint">'+(upper?'Bodyweight sets can leave weight blank. Tap set # for <b>W</b> warm-up or <b>D</b> drop set.':'Log kg, <b>50/side</b> per side, or <b>BW</b>. Tap set # for <b>W</b> warm-up or <b>D</b> drop set.')+'</p>';
+  var anyBw = b.exercises.some(function(ex){ var d = defOf(ex); return d && d.load==="bw"; });
+  h += '<p class="hint">Log weight in kg.'+(anyBw?' Bodyweight sets can leave it blank.':'')+' Tap a set number for <b>W</b> warm-up or <b>D</b> drop set.</p>';
   if(sess.id==="mon"||sess.id==="wed") h += '<p class="hint">Optional warm-up · 1–2 easy pull-up singles, outside working sets.</p>';
 
   b.exercises.forEach(function(ex){
@@ -1038,8 +1172,8 @@ function renderWorkout(){
     var doneCount = workingSets.filter(function(s){ return s.done && !invalidSet(s, def); }).length;
     var allDone = workingSets.length > 0 && doneCount === workingSets.length;
     var badgeCls = allDone ? "done" : (doneCount > 0 ? "active" : "");
-    var target = def ? def.sets+"×"+def.reps+" · rest "+def.rest : "Added exercise · rest as needed";
-    var priorBest = priorBestForExercise(ex.name, b);
+    var target = def ? (ex.swappedFrom ? workingSets.length : def.sets)+"×"+def.reps+" · rest "+def.rest+(ex.swappedFrom?" · swapped from "+ex.swappedFrom:"") : "Added exercise · rest as needed";
+    var prId = prSetId(ex, def, priorBestForExercise(ex.name, b));
 
     h += '<section class="ex'+(allDone?' ex-complete':'')+'" data-ex="'+esc(ex.id)+'">';
     h += '<div class="ex-head"><div class="ex-title"><h2>'+esc(ex.name)+'</h2><div class="target">'+esc(target)+'</div></div>';
@@ -1047,7 +1181,7 @@ function renderWorkout(){
 
     var lh = lastFromHistoryLoose(ex.name, b);
     if(lh){
-      h += '<div class="note hist"><span><b>Last ('+esc(fmtDate(lh.h.dateKey))+', '+esc(sessionById(lh.h.sessionId).label.replace(" · "," "))+'):</b> '+esc(lh.done.map(function(s){return setText(s,lh.e,lh.e.def||null);}).join(", "))+'</span><button type="button" class="chip accent" data-act="copylast">↺ Copy last</button></div>';
+      h += '<div class="note hist"><span><b>Last ('+esc(fmtDate(lh.h.dateKey))+', '+esc(sessionById(lh.h.sessionId).label.replace(" · "," "))+'):</b> '+esc(lh.done.map(function(s){return setText(s,lh.e,lh.e.def||null);}).join(", "))+'</span><button type="button" class="chip accent" data-act="copylast">↺ Copy weights</button></div>';
       var cue = progressionCue(def, lh);
       if(cue) h += '<div class="note prog-cue">'+esc(cue)+'</div>';
     } else if(def && def.note){
@@ -1056,9 +1190,10 @@ function renderWorkout(){
     }
 
     if(ui.swapExId === ex.id && def && def.swaps && def.swaps.length){
-      h += '<div class="swap-box"><div class="swap-ttl">Machine taken? Swap this slot (keeps sets &amp; targets):</div><div class="quick-chips" style="margin-top:0">';
+      h += '<div class="swap-box"><div class="swap-ttl">Machine taken? '+(doneCount || ex.sets.some(function(s){ return s.done; }) ? 'Ticked sets stay logged as '+esc(ex.name)+'. The rest move to:' : 'Swap this slot (keeps sets &amp; targets):')+'</div><div class="quick-chips" style="margin-top:0">';
       def.swaps.forEach(function(alt){
-        h += '<button type="button" class="chip'+(ex.name===alt?' accent':'')+'" data-act="doswap" data-val="'+esc(alt)+'">'+esc(alt)+'</button>';
+        if(alt === ex.name) return;
+        h += '<button type="button" class="chip" data-act="doswap" data-val="'+esc(alt)+'">'+esc(alt)+'</button>';
       });
       if(ex.swappedFrom){
         h += '<button type="button" class="chip accent" data-act="doswap" data-val="'+esc(ex.swappedFrom)+'">↺ Restore '+esc(ex.swappedFrom)+'</button>';
@@ -1074,30 +1209,32 @@ function renderWorkout(){
     }
 
     var unit = def && def.unit==="s" ? "Seconds" : "Reps";
-    var isSideNote = !!(def && def.note && /\/side/i.test(def.note));
+    var isSideNote = /45-degree leg press|light two-leg press/i.test(ex.name);
     var isBw = !!(def && def.load==="bw");
+    var isAssist = !!(def && def.load==="assist");
     var weightInputMode = (isBw || isSideNote || ex.custom) ? "text" : "decimal";
 
-    h += '<div class="hdr"><div>Set</div><div>'+unit+'</div><div></div><div>Weight</div>'+(showRir?'<div>RIR</div>':'')+'<div>✓</div></div>';
+    h += '<div class="hdr"><div>Set</div><div>'+unit+'</div><div></div><div>'+(isAssist?'Assist kg':'Weight')+'</div>'+(showRir?'<div>RIR</div>':'')+'<div>✓</div></div>';
     var prevWeight = "";
     var hasBlankWeight = false;
     var workNum = 0;
     ex.sets.forEach(function(s, i){
       var kind = s.kind || "working";
       if(kind !== "warmup") workNum++;
-      if(s.weight.trim()) prevWeight = s.weight.trim();
-      else if(prevWeight) hasBlankWeight = true;
+      var carried = carriedWeight(ex, s);
+      if(s.weight.trim()){ if(kind !== "warmup") prevWeight = s.weight.trim(); }
+      else if(prevWeight && !s.done && kind !== "warmup") hasBlankWeight = true;
       var err = s.done ? invalidSet(s, def) : null;
-      var ready = !s.done && (s.reps.trim() !== "") && !invalidSet(s, def);
-      var prHit = isSetPR(s, def, priorBest);
-      var wtPlaceholder = prevWeight && !s.weight.trim() ? prevWeight : (isBw ? "BW" : (isSideNote ? "50/side" : "kg"));
+      var ready = !s.done && (s.reps.trim() !== "") && !invalidSet(asShown(ex, s), def);
+      var prHit = s.id === prId;
+      var wtPlaceholder = !s.done && carried ? carried : (isBw ? "BW" : (isSideNote ? "50/side" : (isAssist ? "help kg" : "kg")));
       var badgeLabel = kind==="warmup" ? "W" : (kind==="drop" ? "D" : String(workNum));
 
       h += '<div class="set'+(s.done?' done':'')+(kind==="warmup"?' warmup':'')+(kind==="drop"?' drop':'')+(err?' invalid':'')+(ready?' ready':'')+'" data-set="'+esc(s.id)+'">';
       h += '<button type="button" class="n" data-act="settype" title="Tap to switch Working / Warm-up / Drop set" aria-label="Set '+(i+1)+' type '+kind+'">'+badgeLabel+'</button>';
       h += '<input inputmode="numeric" enterkeyhint="next" aria-label="'+unit+' set '+(i+1)+'" data-f="reps" value="'+esc(s.reps)+'" placeholder="'+(def?esc(def.reps):'reps')+'">';
       h += '<div class="x">×</div>';
-      h += '<input type="text" inputmode="'+weightInputMode+'" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Weight set '+(i+1)+'" data-f="weight" value="'+esc(s.weight)+'" placeholder="'+esc(wtPlaceholder)+'">';
+      h += '<input type="text" inputmode="'+weightInputMode+'" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="'+(isAssist?'Assistance':'Weight')+' set '+(i+1)+'" data-f="weight" value="'+esc(s.weight)+'" placeholder="'+esc(wtPlaceholder)+'">';
       if(showRir){
         h += '<select class="rir-sel" data-f="rir" aria-label="RIR set '+(i+1)+'">';
         ["","0","1","2","3","4"].forEach(function(rv){
@@ -1120,11 +1257,12 @@ function renderWorkout(){
     if(prevWeight && hasBlankWeight){
       chips.push('<button type="button" class="chip" data-act="fillwt" data-val="'+esc(prevWeight)+'">↺ Fill '+esc(prevWeight)+'</button>');
     }
-    if(isBw){
+    var hasOpenSet = ex.sets.some(function(s){ return !s.done; });
+    if(isBw && hasOpenSet){
       ["BW","+2.5","+5","BW-5"].forEach(function(v){
         chips.push('<button type="button" class="chip" data-act="setw" data-val="'+v+'">'+v+'</button>');
       });
-    } else if(isSideNote){
+    } else if(isSideNote && hasOpenSet){
       chips.push('<button type="button" class="chip" data-act="setw" data-val="50/side">50/side</button>');
       chips.push('<button type="button" class="chip" data-act="setw" data-val="40/side">40/side</button>');
     }
@@ -1155,6 +1293,13 @@ function bodyweightSummary(dk){
   return { avg7:avg7, cur:cur, delta:delta, count:keys.length };
 }
 
+function showBodyweight(dk){
+  var kg = (state.bodyweightByDate||{})[dk], stats = bodyweightSummary(dk);
+  document.getElementById("bwCur").textContent = kg != null ? kg+" kg" : "Not logged";
+  document.getElementById("bwStat").innerHTML = !stats ? "" :
+    '<span>7-entry avg: <b>'+stats.avg7+' kg</b></span>'+(stats.delta!=null?'<span>vs prev: <b>'+(stats.delta>0?'+':'')+stats.delta+' kg</b></span>':'');
+}
+
 function renderMeals(){
   var today = dateKey();
   var dk = ui.mealDate || today;
@@ -1162,23 +1307,21 @@ function renderMeals(){
   var m = mealsForDate(dk, false);
   var done = MEALS.filter(function(x){ return mealOf(m,x.id).eaten; }).length;
   var curBw = (state.bodyweightByDate && state.bodyweightByDate[dk] != null) ? String(state.bodyweightByDate[dk]) : "";
-  var bwStats = bodyweightSummary(dk);
 
   var h = '<div class="day-nav">';
-  h += '<button class="btn sm" id="mealPrev" aria-label="Previous day">‹ Prev</button>';
+  h += '<button class="btn sm" id="mealPrev" aria-label="‹ Prev day">‹ Prev</button>';
   h += '<div class="day-nav-mid"><div class="day-nav-title">'+esc(fmtDate(dk))+'</div><div class="day-nav-sub">'+(isToday?'Today':'Past day · editable')+'</div></div>';
-  h += '<button class="btn sm" id="mealNext" aria-label="Next day"'+(isToday?' disabled':'')+'>Next ›</button>';
+  h += '<button class="btn sm" id="mealNext" aria-label="Next › day"'+(isToday?' disabled':'')+'>Next ›</button>';
   h += '</div>';
   if(!isToday){
     h += '<div style="text-align:center;margin-top:8px"><button class="chip" id="mealToday">Jump back to today ('+esc(fmtDate(today))+')</button></div>';
   }
 
   h += '<div class="bw-card">';
-  h += '<div class="kv" style="padding:0"><span><b>Morning bodyweight</b></span><span>'+(curBw ? esc(curBw)+' kg' : 'Not logged')+'</span></div>';
-  h += '<div class="bw-row"><input id="bwInp" inputmode="decimal" placeholder="Bodyweight in kg (e.g. 74.2)" aria-label="Bodyweight in kg" value="'+esc(curBw)+'"><button class="btn sm" id="bwSaveBtn">Save</button></div>';
-  if(bwStats){
-    h += '<div class="bw-stat"><span>7-entry avg: <b>'+bwStats.avg7+' kg</b></span>'+(bwStats.delta!=null?'<span>vs prev: <b>'+(bwStats.delta>0?'+':'')+bwStats.delta+' kg</b></span>':'')+'</div>';
-  }
+  h += '<div class="kv" style="padding:0"><span><b>Morning bodyweight</b></span><span id="bwCur"></span></div>';
+  h += '<div class="bw-row"><input id="bwInp" inputmode="decimal" placeholder="Bodyweight in kg (e.g. 74.2)" aria-label="Bodyweight in kg" value="'+esc(ui.bwError ? ui.bwDraft : curBw)+'"'+(ui.bwError?' aria-invalid="true"':'')+' aria-describedby="bwErr"><button class="btn sm" id="bwSaveBtn">Save</button></div>';
+  h += '<div class="field-error" id="bwErr" role="alert">'+esc(ui.bwError)+'</div>';
+  h += '<div class="bw-stat" id="bwStat"></div>';
   h += '</div>';
 
   h += '<div class="meal-prog">';
@@ -1195,13 +1338,14 @@ function renderMeals(){
   });
   h += '<p class="foot-note">Meals and bodyweight save per calendar day and stay synced with History. Use Prev/Next above to view rest days or past logs.</p>';
   app.innerHTML = h;
+  showBodyweight(dk);
 }
 
 function renderSummary(){
   var b = book(false), t = totals(b), sess = sessionById(state.sessionId), dk = workoutDate(b, t), m = state.mealsByDate[dk] || {};
   var mealsDone = MEALS.filter(function(x){ return mealOf(m,x.id).eaten; }).length;
   var avg = t.rests.length ? t.rests.reduce(function(a,c){return a+c;},0)/t.rests.length : null;
-  var wk = weekSessionsSaved(state.week);
+  var wk = weekSessionsSaved(state.week, b);
   var text = logText(b, m, { date:dk });
 
   var h = '<p class="hint">Week '+esc(state.week)+' · '+esc(sess.label)+' · '+esc(fmtDate(dk))+'</p>';
@@ -1217,8 +1361,8 @@ function renderSummary(){
   }
 
   h += '<div class="card"><div class="big3"><div><div class="v">'+t.done+'</div><div class="l">Working sets</div></div><div><div class="v" id="elapsedV">'+elapsedText(b,t)+'</div><div class="l">Active time</div></div><div><div class="v">'+volumeText(t.volume)+'</div><div class="l">Volume (kg)</div></div></div></div>';
-  h += '<div class="card"><h3>This week</h3><div class="kv"><span>Week '+esc(state.week)+' sessions saved</span><span>'+wk+' of 6</span></div><div class="bar"><i style="width:'+Math.min(100,wk/6*100)+'%"></i></div></div>';
-  h += '<div class="card"><h3>Key insights</h3>';
+  h += '<div class="card"><h2>This week</h2><div class="kv"><span>Week '+esc(state.week)+' sessions saved</span><span>'+wk+' of 6</span></div><div class="bar"><i style="width:'+Math.min(100,wk/6*100)+'%"></i></div></div>';
+  h += '<div class="card"><h2>Key insights</h2>';
   h += '<div class="kv"><span>Average rest</span><span>'+(avg===null?'—':fmt(avg))+'</span></div>';
   h += '<div class="kv"><span>Working sets completed</span><span>'+t.done+' / '+t.planned+'</span></div>';
   if(t.warmupsDone) h += '<div class="kv"><span>Warm-up sets logged</span><span>'+t.warmupsDone+'</span></div>';
@@ -1227,7 +1371,7 @@ function renderSummary(){
   if(t.bwSets) h += '<div class="kv"><span>Bodyweight sets</span><span>'+t.bwSets+'</span></div>';
   h += '<p class="foot-note">Volume counts working sets (entered kg × reps, including added weight) and excludes warm-ups, body mass, assistance and timed carries. Gaps over 45 min are excluded from active time and rest.</p></div>';
 
-  h += '<div class="card"><h3>By exercise</h3>';
+  h += '<div class="card"><h2>By exercise</h2>';
   var any=false;
   b.exercises.forEach(function(ex){
     var def = defOf(ex);
@@ -1242,11 +1386,11 @@ function renderSummary(){
   var existing = linkedHistoryEntry(b);
   var blocked = !t.done || t.invalid;
   h += '<button class="btn primary block" id="saveHist"'+(blocked?' disabled':'')+'>'+(existing?'Update saved session in History':'Save session to History')+'</button>';
-  h += '<div class="card"><h3>Workout and meals log</h3><pre class="log" id="logPre">'+esc(text)+'</pre><button class="btn block" id="copyLog"'+(t.invalid?' disabled':'')+'>Copy workout &amp; meals log</button><div class="status" id="copyStatus">'+esc(ui.status)+'</div><p class="foot-note">Paste the log into Grok Bot chat so your coach can record and review your sets and meals.</p></div>';
+  h += '<div class="card"><h2>Workout and meals log</h2><pre class="log" id="logPre">'+esc(text)+'</pre><button class="btn block" id="copyLog"'+(t.invalid?' disabled':'')+'>Copy workout &amp; meals log</button><div class="status" id="copyStatus">'+esc(ui.status)+'</div><p class="foot-note">Paste the log into Grok Bot chat so your coach can record and review your sets and meals.</p></div>';
   app.innerHTML = h;
 }
 
-function weeklyMuscleSets(week){
+function weeklyMuscleSets(week, b){
   var counts = {};
   MUSCLE_LIST.forEach(function(m){ counts[m] = 0; });
   var countedKeys = new Set();
@@ -1264,13 +1408,14 @@ function weeklyMuscleSets(week){
       });
     });
   }
-  state.history.forEach(function(h){
-    if(String(h.week) !== String(week)) return;
+  weekHistory(week, b).forEach(function(h){
     countedKeys.add(h.bookKey);
     tallyExercises(h.exercises, h.sessionId);
   });
   Object.keys(state.books||{}).forEach(function(k){
-    if(!k.startsWith(week+":") || countedKeys.has(k)) return;
+    var draft = state.books[k];
+    if(!k.startsWith(week+":") || countedKeys.has(k) || linkedEntryFor(draft, k)) return;
+    if(!draft.logDate || Math.abs(daysBetween(draft.logDate, dateKey())) >= CYCLE_GAP_DAYS) return;
     tallyExercises(state.books[k].exercises, k.split(":")[1]);
   });
   return counts;
@@ -1290,7 +1435,7 @@ function renderProgressView(){
     var m = state.mealsByDate[dk];
     return MEALS.some(function(x){ var st = mealOf(m, x.id); return st.eaten || String(st.note||"").trim()!==""; });
   }));
-  h += '<div class="card"><h3>Activity heatmap (last 84 days)</h3><div class="heatmap">';
+  h += '<div class="card"><h2>Activity heatmap (last 84 days)</h2><div class="heatmap">';
   for(var d = -83; d <= 0; d++){
     var dk = shiftDateKey(today, d);
     var cls = workDays.has(dk) ? "work" : (mealDays.has(dk) ? "meal" : "");
@@ -1300,9 +1445,9 @@ function renderProgressView(){
   h += '</div><div class="heat-leg"><span><i style="background:var(--green)"></i>Workout</span><span><i style="background:rgba(108,184,255,.45)"></i>Meals only</span><span><i style="background:var(--surface2);border:1px solid var(--line)"></i>Rest</span></div></div>';
 
   // Weekly muscle set coverage
-  var mCounts = weeklyMuscleSets(state.week);
+  var mCounts = weeklyMuscleSets(state.week, book(false));
   var anyMuscle = MUSCLE_LIST.some(function(m){ return mCounts[m] > 0; });
-  h += '<div class="card"><h3>Week '+esc(state.week)+' muscle coverage (sets)</h3>';
+  h += '<div class="card"><h2>Week '+esc(state.week)+' muscle coverage (sets)</h2>';
   if(!anyMuscle){
     h += '<p class="foot-note" style="margin-top:0">Complete sets in Week '+esc(state.week)+' to track working sets per muscle group (target 10–20/wk).</p>';
   } else {
@@ -1323,7 +1468,7 @@ function renderProgressView(){
     var bwPts = bwKeys.slice(-20).map(function(k){ return { x:k, y:state.bodyweightByDate[k] }; });
     var firstBw = bwPts[0].y, lastBw = bwPts[bwPts.length - 1].y;
     var diffBw = Math.round((lastBw - firstBw) * 10) / 10;
-    h += '<div class="card"><h3>Bodyweight trend</h3>';
+    h += '<div class="card"><h2>Bodyweight trend</h2>';
     h += '<div class="kv" style="padding-top:0"><span>Latest ('+esc(fmtDate(bwPts[bwPts.length-1].x))+')</span><span>'+lastBw+' kg'+(bwPts.length>=2?' ('+(diffBw>0?'+':'')+diffBw+' kg)':'')+'</span></div>';
     h += renderSparklineSvg(bwPts, " kg");
     h += '</div>';
@@ -1338,19 +1483,19 @@ function renderProgressView(){
       var k = normName(e.name);
       if(!byEx[k]) byEx[k] = { name:e.name, entries:[] };
       byEx[k].name = e.name;
-      var bestEst = null, maxKg = 0, maxReps = 0;
+      var bestEst = null, topLoad = null, maxReps = 0;
       done.forEach(function(s){
         var ld = parseLoad(s, e.def||null);
         var r = Number(s.reps)||0;
-        if(ld && ld.kg > maxKg) maxKg = ld.kg;
+        if(ld && (!topLoad || ld.signed > topLoad.signed)) topLoad = ld;
         if(r > maxReps) maxReps = r;
-        var est = e1rmOf(s, e.def||null);
-        if(est && (!bestEst || est.score > bestEst.score)) bestEst = est;
+        var est = strengthOf(s, e.def||null);
+        if(est && (!bestEst || (est.metric === bestEst.metric && est.score > bestEst.score))) bestEst = est;
       });
       byEx[k].entries.push({
         dateKey:item.dateKey,
         week:item.week,
-        maxKg:maxKg,
+        topLoad:topLoad,
         maxReps:maxReps,
         bestEst:bestEst,
         summary:done.map(function(s){ return setText(s,e,e.def||null); }).join(", ")
@@ -1362,14 +1507,15 @@ function renderProgressView(){
     h += '<div class="empty">Save at least one workout to see estimated 1RM curves and progression across weeks.</div>';
     return h;
   }
-  h += '<div class="card"><h3>Exercise strength &amp; e1RM curves</h3>';
+  h += '<div class="card"><h2>Exercise strength curves</h2>';
   keys.forEach(function(k){
     var exItem = byEx[k], list = exItem.entries;
     var first = list[0], last = list[list.length - 1];
     var delta = "1 log", flat = true;
     if(list.length >= 2){
-      if(last.maxKg !== first.maxKg){
-        var diffKg = Math.round((last.maxKg - first.maxKg) * 100) / 100;
+      var sameKind = first.topLoad && last.topLoad && first.topLoad.bw === last.topLoad.bw && first.topLoad.perSide === last.topLoad.perSide;
+      if(sameKind && last.topLoad.signed !== first.topLoad.signed){
+        var diffKg = Math.round((last.topLoad.signed - first.topLoad.signed) * 100) / 100;
         delta = (diffKg > 0 ? "+" : "") + diffKg + " kg";
         flat = diffKg <= 0;
       } else if(last.maxReps !== first.maxReps){
@@ -1380,10 +1526,10 @@ function renderProgressView(){
         delta = "Steady";
       }
     }
-    var sparkPts = list.filter(function(en){ return en.bestEst; }).map(function(en){ return { x:en.dateKey, y:en.bestEst.score }; });
+    var sparkPts = list.filter(function(en){ return en.bestEst && last.bestEst && en.bestEst.metric === last.bestEst.metric; }).map(function(en){ return { x:en.dateKey, y:Math.round(en.bestEst.score * 10) / 10 }; });
     h += '<div class="prog-row"><div class="prog-head"><span class="prog-name">'+esc(exItem.name)+'</span><span class="prog-delta'+(flat?' flat':'')+'">'+esc(delta)+'</span></div>';
-    if(last.bestEst) h += '<div class="prog-sub">Best est: '+esc(last.bestEst.label)+'</div>';
-    if(sparkPts.length >= 2) h += renderSparklineSvg(sparkPts, last.bestEst && last.bestEst.metric==="e1rm" ? " kg" : "");
+    if(last.bestEst) h += '<div class="prog-sub">'+(last.bestEst.e1rm?'Best est: ':'Best set: ')+esc(last.bestEst.label)+'</div>';
+    if(sparkPts.length >= 2) h += renderSparklineSvg(sparkPts, last.bestEst && last.bestEst.e1rm ? " kg" : "");
     h += '<div class="prog-list">'+list.slice(-4).reverse().map(function(en){
       return '<b>'+esc(fmtDate(en.dateKey))+' (Wk '+esc(en.week)+'):</b> '+esc(en.summary);
     }).join('<br>')+'</div></div>';
@@ -1410,7 +1556,7 @@ function renderHistory(){
       var meals = mergedMealsForHistory(x);
       var md = MEALS.filter(function(mm){ return mealOf(meals,mm.id).eaten; }).length;
       h += '<div class="hitem" data-h="'+esc(x.id)+'"><div class="t"><div class="t-info"><h2>'+esc(fmtDate(x.dateKey))+' · '+esc(sessionById(x.sessionId).label.replace(" · "," "))+'</h2><div class="meta">Week '+esc(x.week)+' · '+t.done+'/'+t.planned+' sets · '+volumeText(t.volume||0)+' kg · meals '+md+'/'+MEALS.length+(t.elapsedSec?' · '+fmt(t.elapsedSec):'')+'</div></div>';
-      h += '<div class="t-acts"><button class="btn sm" data-act="hcopy">Copy</button><button class="btn sm danger" data-act="hdelask" aria-label="Delete session">Delete</button></div></div>';
+      h += '<div class="t-acts"><button class="btn sm" data-act="hedit">Edit</button><button class="btn sm" data-act="hcopy">Copy</button><button class="btn sm danger" data-act="hdelask" aria-label="Delete session">Delete</button></div></div>';
       if(ui.deleteHistId === x.id){
         h += '<div class="confirm">Delete this saved session from History? Your meals for '+esc(fmtDate(x.dateKey))+' are kept.<div class="btns"><button class="btn sm" data-act="hdelno">Cancel</button><button class="btn sm danger" data-act="hdelyes">Yes, delete</button></div></div>';
       }
@@ -1430,7 +1576,7 @@ function renderHistory(){
       return MEALS.some(function(x){ var st = mealOf(m, x.id); return st.eaten || String(st.note||"").trim()!==""; });
     }).sort().reverse();
     if(restMealDays.length){
-      h += '<div class="card"><h3>Rest-day meals</h3>';
+      h += '<div class="card"><h2>Rest-day meals</h2>';
       restMealDays.slice(0, 14).forEach(function(dk){
         var m = state.mealsByDate[dk];
         var md = MEALS.filter(function(mm){ return mealOf(m,mm.id).eaten; }).length;
@@ -1440,13 +1586,107 @@ function renderHistory(){
     }
   }
 
-  h += '<div class="card"><h3>Backup &amp; export</h3><button class="btn block" id="exportBtn">Export backup (JSON)</button><button class="btn block" id="exportCsvBtn">Export workouts (CSV)</button><button class="btn block" id="importBtn">Import backup (JSON)</button>';
+  h += '<div class="card"><h2>Backup &amp; export</h2><button class="btn block" id="exportBtn">Export backup (JSON)</button><button class="btn block" id="exportCsvBtn">Export workouts (CSV)</button><button class="btn block" id="importBtn">Import backup (JSON)</button>';
   if(ui.importAsk) h += '<div class="confirm">Replace the data on this device with the backup file ('+ui.importAsk.history.length+' saved sessions)?<div class="btns"><button class="btn" id="importNo">Cancel</button><button class="btn danger" id="importYes">Yes, restore</button></div></div>';
   h += '<div class="status" id="backupStatus" role="status">'+esc(ui.backupStatus||"")+'</div><p class="foot-note">Export JSON keeps a full copy of sessions, meals, bodyweight and history. Export CSV opens cleanly in Excel, Numbers, or Google Sheets.</p></div>';
   app.innerHTML = h;
 }
 
 // ---------- actions ----------
+// Ticked sets are facts about the exercise they were done on. Only open sets
+// move to the new exercise, and a restore moves them back.
+function swapExercise(b, ex, nextName){
+  if(nextName === ex.name) return;
+  var original = ex.swappedFrom || ex.name;
+  var origin = nextName === original ? null : original;
+  var open = ex.sets.filter(function(s){ return !s.done; });
+  var done = ex.sets.filter(function(s){ return s.done; });
+  var twin = b.exercises.find(function(e){ return e !== ex && !e.custom && e.defId === ex.defId && e.name === nextName; });
+  if(done.length && !open.length){
+    if(!window.confirm("All sets of "+ex.name+" are ticked. Relabel them as "+nextName+"?")) return;
+    if(twin){
+      twin.sets = twin.sets.concat(done);
+      b.exercises.splice(b.exercises.indexOf(ex), 1);
+    } else { ex.name = nextName; ex.swappedFrom = origin; }
+    return;
+  }
+  open.forEach(function(s){ s.weight = ""; });
+  if(twin){
+    twin.sets = twin.sets.concat(open);
+  } else if(done.length){
+    b.exercises.splice(b.exercises.indexOf(ex) + 1, 0, {
+      id:uid("e"), name:nextName, defId:ex.defId, defName:ex.defName, def:ex.def, custom:false, swappedFrom:origin, sets:open
+    });
+  } else {
+    ex.name = nextName; ex.swappedFrom = origin;
+    return;
+  }
+  if(done.length) ex.sets = done;
+  else b.exercises.splice(b.exercises.indexOf(ex), 1);
+}
+
+function storeBodyweight(text){
+  var raw = String(text||"").trim();
+  ui.bwError = ""; ui.bwDraft = raw;
+  if(!raw) return true;
+  var m = /^(\d{2,3}(?:[.,]\d+)?)\s*(?:kgs?)?$/i.exec(raw);
+  var kg = m ? Math.round(Number(m[1].replace(",",".")) * 10) / 10 : NaN;
+  if(!(kg >= 20 && kg <= 350)){
+    ui.bwError = "Enter your weight in kg, from 20 to 350 (e.g. 74.2).";
+    return false;
+  }
+  if(!state.bodyweightByDate) state.bodyweightByDate = {};
+  state.bodyweightByDate[ui.mealDate || dateKey()] = kg;
+  return true;
+}
+
+function useSession(key){
+  var p = key.split(":");
+  state.week = p[0]; state.sessionId = p[1]; state.tab = "workout";
+  sessionChanged();
+}
+// Rebuild an editable workout from a History entry.
+function bookFromHistory(h){
+  var end = historyTime(h);
+  var b = {
+    startedAt:null, finishedAt:h.finishedAt||end, restStart:null, lastDoneAt:null,
+    logDate:h.dateKey, savedHistoryId:h.id, touched:true,
+    exercises:h.exercises.map(function(e){
+      return { id:uid("e"), name:e.name, defId:e.defId||null, defName:e.defName||null, def:e.def||null, custom:!!e.custom, swappedFrom:e.swappedFrom||null,
+        sets:e.sets.map(function(s){ return Object.assign(emptySet(), s, { id:uid("s") }); }) };
+    })
+  };
+  var books = {}; books[h.bookKey] = b;
+  hydrateBookDefs({ books:books });
+  // Older entries have no finish time. Recover it from the active time.
+  var missing = h.finishedAt ? 0 : (h.totals.elapsedSec||0) - (elapsedSec(b)||0);
+  if(missing > 0) b.finishedAt += missing * 1000;
+  return b;
+}
+
+// A new day opens on that day's session, and on the next week once this week's
+// is done. Week 8 leads back to week 1. Unsaved work always stays on screen.
+function advanceToToday(){
+  var today = dateKey();
+  if(state.openedDay === today) return false;
+  state.openedDay = today;
+  var current = state.books[bkey()];
+  if(current && hasUnsavedWork(current, bkey())) return false;
+  var sid = todaySessionId(), week = Number(state.week)||1;
+  var recent = state.history.some(function(h){
+    var age = daysBetween(h.dateKey, today);
+    return h.bookKey === week+":"+sid && age > 0 && age < CYCLE_GAP_DAYS;
+  });
+  if(recent) week = week % 8 + 1;
+  var key = week+":"+sid, old = state.books[key];
+  if(old && linkedEntryFor(old, key) && !hasUnsavedWork(old, key) && daysBetween(linkedEntryFor(old, key).dateKey, today) >= CYCLE_GAP_DAYS) delete state.books[key];
+  if(state.tab === "summary" || state.tab === "history") state.tab = "workout";
+  state.week = String(week);
+  state.sessionId = sid;
+  sessionChanged();
+  return true;
+}
+
 function findSet(exId, setId, create){
   var b = book(!!create);
   var ex = b.exercises.find(function(e){ return e.id===exId; });
@@ -1512,6 +1752,14 @@ app.addEventListener("keydown", function(ev){
 
 app.addEventListener("change", function(ev){
   var el = ev.target;
+  if(el.id === "bwInp"){
+    // Leaving the field saves it. Re-rendering here would swallow the tap that
+    // moved focus away, so only the message is updated.
+    if(storeBodyweight(el.value)){ save(); showBodyweight(ui.mealDate || dateKey()); }
+    document.getElementById("bwErr").textContent = ui.bwError;
+    el.setAttribute("aria-invalid", String(!!ui.bwError));
+    return;
+  }
   if(el.dataset && el.dataset.f === "rir"){
     var exEl = el.closest("[data-ex]"), setEl = el.closest("[data-set]");
     var r = findSet(exEl.dataset.ex, setEl.dataset.set, true);
@@ -1534,7 +1782,7 @@ app.addEventListener("input", function(ev){
     if(!r) return;
     r.s[el.dataset.f] = el.value;
     var def = defOf(r.ex);
-    var err = invalidSet(r.s, def);
+    var err = invalidSet(r.s.done ? r.s : asShown(r.ex, r.s), def);
     if(r.s.done || setEl.classList.contains("invalid")) showError(setEl, err);
     setEl.classList.toggle("ready", !r.s.done && r.s.reps.trim()!=="" && !err);
     save();
@@ -1593,21 +1841,26 @@ app.addEventListener("click", function(ev){
     if(!r) return;
     var wasDone = r.s.done;
     if(!r.s.done){
-      var error = invalidSet(r.s, defOf(r.ex));
+      var shown = asShown(r.ex, r.s).weight;
+      var error = invalidSet(asShown(r.ex, r.s), defOf(r.ex));
       if(error){
         showError(setEl, error);
         setEl.querySelector('[data-f="'+error.field+'"]').focus();
         return;
       }
+      r.s.weight = shown;
       var now = Date.now();
-      r.s.restStartAt = (r.b.restStart != null && r.b.lastDoneAt != null && r.b.restStart > r.b.lastDoneAt) ? r.b.restStart : null;
+      var past = isPastWorkout(r.b) || !!(r.b.finishedAt && r.s.prevDoneAt);
+      r.s.restStartAt = past ? (r.s.prevRestStartAt||null) : (r.b.restStart != null && r.b.lastDoneAt != null && r.b.restStart > r.b.lastDoneAt) ? r.b.restStart : null;
       r.s.done = true;
-      r.s.doneAt = now;
-      r.b.finishedAt = null;
+      r.s.doneAt = past && r.s.prevDoneAt ? r.s.prevDoneAt : now;
+      if(!past){ r.b.finishedAt = null; primeAudio(); }
       if(!r.b.startedAt) r.b.startedAt = now;
       ui.restAlertedFor = null;
     } else {
       r.s.done = false;
+      r.s.prevDoneAt = r.s.doneAt;
+      r.s.prevRestStartAt = r.s.restStartAt;
       r.s.doneAt = null;
       r.s.restBefore = null;
       r.s.restStartAt = null;
@@ -1632,7 +1885,7 @@ app.addEventListener("click", function(ev){
     exLast.sets.forEach(function(s){
       if(isWarmup(s)) return;
       var src = lh.done[Math.min(workIdx, lh.done.length - 1)];
-      if(src && !s.weight.trim()) s.weight = src.weight;
+      if(src && !s.done && !s.weight.trim()) s.weight = src.weight;
       workIdx++;
     });
     render();
@@ -1650,13 +1903,7 @@ app.addEventListener("click", function(ev){
     var bSw = book(true);
     var exSw = bSw.exercises.find(function(e){ return e.id===exEl.dataset.ex; });
     if(!exSw || !nextName) return;
-    if(exSw.swappedFrom && nextName === exSw.swappedFrom){
-      exSw.name = exSw.swappedFrom;
-      exSw.swappedFrom = null;
-    } else {
-      if(!exSw.swappedFrom) exSw.swappedFrom = exSw.name;
-      exSw.name = nextName;
-    }
+    swapExercise(bSw, exSw, nextName);
     ui.swapExId = null;
     render();
     return;
@@ -1668,9 +1915,9 @@ app.addEventListener("click", function(ev){
     var exFill = bFill.exercises.find(function(e){ return e.id===exEl.dataset.ex; });
     if(!exFill) return;
     if(act === "fillwt"){
-      exFill.sets.forEach(function(s){ if(!s.weight.trim()) s.weight = val; });
+      exFill.sets.forEach(function(s){ if(!s.done && !isWarmup(s) && !s.weight.trim()) s.weight = val; });
     } else {
-      var targetSet = exFill.sets.find(function(s){ return !s.done && !s.weight.trim(); }) || exFill.sets.find(function(s){ return !s.done; }) || exFill.sets[0];
+      var targetSet = exFill.sets.find(function(s){ return !s.done && !s.weight.trim(); }) || exFill.sets.find(function(s){ return !s.done; });
       if(targetSet) targetSet.weight = val;
     }
     render();
@@ -1710,6 +1957,24 @@ app.addEventListener("click", function(ev){
   }
   if(btn.id === "clearBtn"){ ui.clearAsk=true; render(false); return; }
   if(btn.id === "clearNo"){ ui.clearAsk=false; render(false); return; }
+  if(btn.id === "saveOld"){
+    var oldBook = book(true);
+    if(totals(oldBook).done) finishBook(oldBook);
+    state.tab = "summary";
+    render(); window.scrollTo(0, 0);
+    return;
+  }
+  if(btn.id === "clearOld"){
+    ui.clearAsk = true; render(false);
+    document.getElementById("clearNo").focus();
+    return;
+  }
+  if(btn.id === "startFresh"){
+    if(hasUnsavedWork(state.books[bkey()], bkey())) return;
+    state.books[bkey()] = buildBook(sessionById(state.sessionId));
+    render(); window.scrollTo(0, 0);
+    return;
+  }
   if(btn.id === "clearYes"){
     state.books[bkey()] = buildBook(sessionById(state.sessionId));
     ui.clearAsk = false;
@@ -1717,32 +1982,22 @@ app.addEventListener("click", function(ev){
     return;
   }
 
-  if(btn.id === "mealPrev"){ ui.mealDate = shiftDateKey(ui.mealDate || dateKey(), -1); render(false); return; }
+  if(btn.id === "mealPrev"){ ui.bwError=""; ui.mealDate = shiftDateKey(ui.mealDate || dateKey(), -1); render(false); return; }
   if(btn.id === "mealNext"){
+    ui.bwError="";
     var nextDay = shiftDateKey(ui.mealDate || dateKey(), 1);
     if(nextDay <= dateKey()) ui.mealDate = nextDay;
     render(false);
     return;
   }
-  if(btn.id === "mealToday"){ ui.mealDate = dateKey(); render(false); return; }
+  if(btn.id === "mealToday"){ ui.bwError=""; ui.mealDate = dateKey(); render(false); return; }
 
   if(btn.id === "bwSaveBtn"){
     var bwEl = document.getElementById("bwInp");
-    var rawBw = String(bwEl.value||"").trim().replace(",",".");
-    var dkBw = ui.mealDate || dateKey();
-    if(!state.bodyweightByDate) state.bodyweightByDate = {};
-    if(rawBw === ""){
-      delete state.bodyweightByDate[dkBw];
-      render();
-      return;
-    }
-    var valBw = Math.round(Number(rawBw) * 10) / 10;
-    if(!Number.isFinite(valBw) || valBw < 20 || valBw > 350){
-      bwEl.focus();
-      return;
-    }
-    state.bodyweightByDate[dkBw] = valBw;
+    if(!bwEl.value.trim() && state.bodyweightByDate) delete state.bodyweightByDate[ui.mealDate || dateKey()];
+    var bwOk = storeBodyweight(bwEl.value);
     render();
+    if(!bwOk) document.getElementById("bwInp").focus();
     return;
   }
 
@@ -1784,10 +2039,12 @@ app.addEventListener("click", function(ev){
     });
     var mealsCopy = {};
     MEALS.forEach(function(x){ var s = mealOf(mm, x.id); mealsCopy[x.id] = { eaten:s.eaten, note:s.note||"" }; });
+    finishBook(bk);
     var es = elapsedSec(bk, t);
     var entry = {
       id:uid("h"),
       savedAt:Date.now(),
+      finishedAt:bk.finishedAt,
       dateKey:dk,
       week:state.week,
       sessionId:state.sessionId,
@@ -1815,7 +2072,6 @@ app.addEventListener("click", function(ev){
       bk.savedHistoryId = entry.id;
       ui.status = "Saved to History";
     }
-    if(!bk.finishedAt) bk.finishedAt = Date.now();
     state.tab = "history";
     ui.histView = "sessions";
     if(!save()) ui.status = "Session is in memory only. Export a backup before leaving.";
@@ -1860,6 +2116,26 @@ app.addEventListener("click", function(ev){
       var st = btn.closest("[data-h]").querySelector(".status");
       st.textContent = ok ? "Copied" : "Copy did not work. Try again.";
     });
+    return;
+  }
+
+  if(act === "hedit"){
+    var eid = btn.closest("[data-h]").dataset.h;
+    var eh = state.history.find(function(x){ return x.id===eid; });
+    if(!eh) return;
+    var ebook = state.books[eh.bookKey];
+    var elinked = linkedEntryFor(ebook, eh.bookKey);
+    if(!elinked || elinked.id !== eh.id){
+      if(hasUnsavedWork(ebook, eh.bookKey)){
+        ui.histStatus = {};
+        ui.histStatus[eid] = "Week "+eh.week+" "+sessionById(eh.sessionId).label.replace(" · "," ")+" has an unsaved workout. Save or clear it first, then edit this one.";
+        render(false);
+        return;
+      }
+      state.books[eh.bookKey] = bookFromHistory(eh);
+    }
+    useSession(eh.bookKey);
+    render(); window.scrollTo(0, 0);
     return;
   }
 
@@ -1992,7 +2268,7 @@ document.getElementById("finishBtn").addEventListener("click", function(){
     var b = book(false), t = totals(b);
     if(t.done > 0 && !t.invalid && !b.finishedAt){
       b = book(true);
-      b.finishedAt = Date.now();
+      finishBook(b);
     }
     state.tab = "summary";
   }
@@ -2008,6 +2284,8 @@ document.getElementById("tabs").addEventListener("click", function(e){
   ui.deleteHistId = null;
   ui.swapExId = null;
   ui.backupStatus = "";
+  ui.bwError = "";
+  ui.histStatus = {};
   state.tab = b.dataset.tab;
   ui.status = "";
   ui.clearAsk = false;
@@ -2018,6 +2296,7 @@ document.getElementById("restStat").addEventListener("click", function(){
   var b = book(false);
   if(b.finishedAt) return;
   b = book(true);
+  primeAudio();
   b.restStart = Date.now();
   ui.restAlertedFor = null;
   save();
@@ -2026,11 +2305,13 @@ document.getElementById("restStat").addEventListener("click", function(){
 
 function onWake(){ if(!rollover()) updateStats(); syncWakeLock(); }
 setInterval(onWake, 1000);
-document.addEventListener("visibilitychange", function(){ if(document.visibilityState==="visible") onWake(); else syncWakeLock(); });
-window.addEventListener("pageshow", onWake);
+// Only a return to the app may change the session, never the clock alone.
+function onReturn(){ if(!ui.modal && advanceToToday()) render(false); onWake(); }
+document.addEventListener("visibilitychange", function(){ if(document.visibilityState==="visible") onReturn(); else syncWakeLock(); });
+window.addEventListener("pageshow", onReturn);
 
 function dataSignature(d){
-  return JSON.stringify({ books:d.books, mealsByDate:d.mealsByDate, bodyweightByDate:d.bodyweightByDate||{}, history:d.history });
+  return JSON.stringify({ books:d.books, mealsByDate:d.mealsByDate, bodyweightByDate:d.bodyweightByDate||{}, prefs:d.prefs, history:d.history });
 }
 window.addEventListener("storage", function(e){
   if((e.key !== KEY && e.key !== null) || storageIssue) return;
@@ -2042,6 +2323,7 @@ window.addEventListener("storage", function(e){
   state.mealsByDate = next.mealsByDate;
   state.bodyweightByDate = next.bodyweightByDate || {};
   state.history = next.history;
+  state.prefs = next.prefs;
   var typing = document.activeElement && app.contains(document.activeElement) &&
     (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "TEXTAREA");
   if(typing){
@@ -2053,8 +2335,13 @@ window.addEventListener("storage", function(e){
   }
 });
 
+advanceToToday();
 render(false);
+document.getElementById("updateBtn").addEventListener("click", function(){ location.reload(); });
 if("serviceWorker" in navigator && window.isSecureContext && /^https?:$/.test(location.protocol)){
+  navigator.serviceWorker.addEventListener("message", function(ev){
+    if(ev.data && ev.data.type === "update-ready") document.getElementById("updateBar").hidden = false;
+  });
   window.addEventListener("load", function(){
     navigator.serviceWorker.register("sw.js").then(function(reg){
       reg.update().catch(function(){});
