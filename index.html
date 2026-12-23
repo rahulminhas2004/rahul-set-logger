@@ -126,7 +126,7 @@ select{
 
 .saved{
   display:flex;justify-content:space-between;align-items:center;
-  padding:8px 16px 0;font-size:12px;color:var(--muted);gap:8px;
+  padding:8px 2px 0;font-size:12px;color:var(--muted);gap:8px;
 }
 .saved #savedInd::before{
   content:"";display:inline-block;width:7px;height:7px;border-radius:50%;
@@ -138,7 +138,15 @@ select{
   margin:8px auto 0;padding:10px 14px;font-size:13.5px;line-height:1.45;
   background:var(--danger-bg);border:1px solid var(--danger-line);border-radius:12px;
 }
-#storageAlert[hidden]{display:none}
+#storageAlert[hidden],#updateBar[hidden]{display:none}
+#updateBar{
+  max-width:632px;margin:8px auto 0;padding:8px 8px 8px 14px;font-size:13.5px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  background:var(--blue-soft);border:1px solid rgba(108,184,255,.3);border-radius:12px;color:#c2e0ff;
+}
+.field-error{font-size:12.5px;line-height:1.35;color:#ff9b9b;margin-top:5px}
+.field-error:empty{display:none}
+.bw-row input[aria-invalid=true]{border-color:var(--danger)}
 
 /* Fixed bottom navigation bar */
 .tabs{
@@ -377,7 +385,7 @@ main{padding:4px 14px 24px}
   background:var(--surface);border:1px solid var(--line);
   border-radius:var(--radius);padding:14px;margin-top:12px;min-width:0;
 }
-.card h3{margin:0 0 9px;font-size:13px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.45px}
+.card h2{margin:0 0 9px;font-size:13px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.45px}
 .big3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;min-width:0}
 .big3>div{background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:11px 4px;text-align:center;min-width:0}
 .big3 .v{font-size:clamp(15px,4.8vw,20px);font-weight:750;color:var(--blue);font-variant-numeric:tabular-nums}
@@ -484,6 +492,12 @@ pre.log{
 .empty{color:var(--muted);text-align:center;padding:28px 12px;font-size:14.5px;line-height:1.5}
 .foot-note{font-size:12px;color:var(--muted);line-height:1.45;margin-top:10px}
 
+/* Netlify's plan adds a badge in the bottom right corner of the live site. Give
+   it a strip of its own so it never sits on the navigation or a dialog. */
+body:has(#nl-badge-frame){--badge:58px;padding-bottom:calc(86px + var(--badge) + env(safe-area-inset-bottom))}
+body:has(#nl-badge-frame) .tabs{padding-bottom:calc(6px + var(--badge))}
+body:has(#nl-badge-frame) .modal-backdrop{padding-bottom:calc(12px + var(--badge))}
+
 @media(max-width:460px){
   .brand-sub{display:none}
 }
@@ -501,6 +515,7 @@ pre.log{
   .top{position:static}
   .tabs{position:static;border-top:1px solid var(--line);margin-top:16px}
   body{padding-bottom:12px}
+  body:has(#nl-badge-frame){padding-bottom:12px}
   html{scroll-padding-top:16px}
 }
 </style>
@@ -542,14 +557,17 @@ pre.log{
   <div class="top-prog"><i id="topProg"></i></div>
 </header>
 
-<div class="toolbar" id="sessionBar">
+<section class="toolbar" id="sessionBar" aria-label="Week and session">
   <div class="pickers">
     <select id="weekSel" aria-label="Week"></select>
     <select id="sessSel" aria-label="Session"></select>
   </div>
-</div>
+  <div class="saved"><span id="savedInd" role="status"></span><span id="sessionSub"></span></div>
+</section>
 
-<div class="saved"><span id="savedInd" role="status"></span><span id="sessionSub"></span></div>
+<aside id="updateBar" role="status" hidden>
+  <span>A new version is ready.</span><button class="btn sm" id="updateBtn">Update now</button>
+</aside>
 
 <aside id="storageAlert" role="alert" hidden>
   <span id="storageText"></span>
