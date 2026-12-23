@@ -107,9 +107,9 @@ check("undo resets the last timer and rebuilds rest intervals", async p => {
   await p.clock.setFixedTime(start+150000);
   await log(p,"8","50",2);
   await row(p,1).locator(".chk").click();
-  assert.equal((await read(p)).books["1:tue"].exercises[0].sets[2].restBefore,150);
+  assert.equal((await read(p)).books["1:tue"].exercises[0].sets[2].restBefore,120); // capped at the 2 min target
   await row(p,2).locator(".chk").click();
-  assert.equal(await p.innerText("#restV"), "2:30");
+  assert.equal(await p.innerText("#restV"), "2:00");
   await row(p).locator(".chk").click();
   assert.equal((await read(p)).books["1:tue"].lastDoneAt,null);
 });
@@ -467,6 +467,55 @@ check("resetting the rest timer updates the recorded restBefore on the next set"
   await log(p, "10", "50", 1);
   assert.equal((await read(p)).books["1:tue"].exercises[0].sets[1].restBefore, 60);
   assert.match(await p.locator(".restrec").first().innerText(), /1:00/);
+});
+
+check("the rest timer stops at the target so the next set's lifting time is not counted", async p => {
+  const start = Date.parse("2026-05-01T10:00:00Z");
+  const at = sec => p.clock.setFixedTime(start + sec * 1000);
+  const shows = (time, label) => p.waitForFunction(([v, l]) =>
+    document.querySelector("#restV").textContent === v && document.querySelector("#restL").textContent === l, [time, label]);
+  const sets = async n => (await read(p)).books["1:tue"].exercises[n].sets;
+  await at(0);
+  await log(p, "10", "50", 0);
+  await at(119);
+  await shows("1:59", "Rest · tap to reset");
+  await at(120);
+  await shows("2:00", "Rest done · restart");
+  assert.equal(await p.locator("body.rest-flash").count(), 1);
+  await at(165);
+  await p.waitForTimeout(1100);
+  await shows("2:00", "Rest done · restart");
+  await p.reload();
+  await shows("2:00", "Rest done · restart");
+
+  // Ticked 45 s after the timer stopped: only the rest is recorded.
+  await log(p, "10", "50", 1);
+  await shows("0:00", "Rest · tap to reset");
+  assert.equal((await sets(0))[1].restBefore, 120);
+
+  // Starting early keeps the shorter rest.
+  await at(165 + 80);
+  await log(p, "10", "50", 2);
+  assert.equal((await sets(0))[2].restBefore, 80);
+
+  // The next exercise rests 90 s, but the rest before it follows the hack squat.
+  await at(245 + 200);
+  await log(p, "12", "45", 3);
+  assert.equal((await sets(1))[0].restBefore, 120);
+  await at(445 + 200);
+  await shows("1:30", "Rest done · restart");
+
+  // A tap after it stops gives a second rest, which stops the same way.
+  await p.click("#restStat");
+  await shows("0:00", "Rest · tap to reset");
+  await at(645 + 300);
+  await shows("1:30", "Rest done · restart");
+  await log(p, "12", "45", 4);
+  assert.equal((await sets(1))[1].restBefore, 90);
+
+  // Lifting still counts towards the workout's active time.
+  await tab(p, "summary");
+  assert.equal(await p.innerText("#elapsedV"), "15:45");
 });
 
 check("unticked filled-in sets show a warning in Summary", async p => {
