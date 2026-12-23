@@ -586,13 +586,15 @@ check("Enter navigation, preserved custom exercise draft, double-tap guard, a11y
   assert.match(aria, /Rest timer \d+:\d\d/);
 });
 
-test("fresh device opens on today's scheduled session", async t => {
+test("fresh device opens on Upper Day 1 whatever the weekday", async t => {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true });
   t.after(() => context.close());
   const p = await context.newPage();
   await p.clock.setFixedTime(new Date("2026-04-08T12:00:00")); // Wednesday
   await p.goto(url);
-  assert.equal(await p.inputValue("#sessSel"), "wed");
+  assert.equal(await p.inputValue("#sessSel"), "mon");
+  assert.deepEqual(await p.locator("#sessSel option").allInnerTexts(),
+    ["Upper Day 1", "Lower Day 1", "Upper Day 2", "Lower Day 2", "Upper Day 3", "Lower Day 3"]);
 });
 
 check("quick-fill weight chip populates remaining sets and History Progress shows delta", async p => {
@@ -712,6 +714,7 @@ check("bodyweight tracking, Progress analytics (heatmap, muscles, SVG charts) an
   await p.click("#bwSaveBtn");
   await tab(p, "workout");
   await p.selectOption("#weekSel", "2");
+  await p.selectOption("#sessSel", "tue");
   await log(p, "10", "75", 0);
   await p.click("#finishBtn");
   await p.click("#saveHist");
@@ -859,25 +862,24 @@ check("a warm-up weight is not offered for working sets", async p => {
 });
 
 check("a second run of the program has its own week totals and earlier runs count as history", async p => {
-  await at(p, "2026-06-02T10:00:00Z");
-  await log(p, "10", "70", 0);
-  await finish(p);
-  await at(p, "2026-07-21T10:00:00Z");
-  await pick(p, 8, "tue");
-  await log(p, "10", "90", 0);
-  await finish(p);
-
+  const press = (reps, kg) => log(p, reps, kg, 3);
+  for (const [day, week, session, kg] of [["01", 1, "mon", "20"], ["20", 8, "mon", "30"], ["25", 8, "sat", "40"]]) {
+    await at(p, (week === 1 ? "2026-06-" : "2026-07-")+day+"T10:00:00Z");
+    await pick(p, week, session);
+    await press("10", kg);
+    await finish(p);
+  }
   await at(p, "2026-07-28T10:00:00Z");
   await p.reload();
-  assert.equal(await p.inputValue("#weekSel"), "1");
+  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "1mon");
   assert.match(await p.innerText("#setsV"), /^0 \//);
-  assert.match(await p.locator(".note.hist").first().innerText(), /90 kg×10/);
-  await log(p, "10", "80", 0);
+  assert.match(await p.locator(".note.hist").first().innerText(), /30 kg×10/);
+  await press("10", "25");
   assert.equal(await p.locator(".pr-pill").count(), 0);
   await tab(p, "summary");
   assert.match(await p.innerText("#app"), /Week 1 sessions saved\s*0 of 6/);
   await p.click("#saveHist");
-  assert.equal((await read(p)).history.length, 3);
+  assert.equal((await read(p)).history.length, 4);
 });
 
 check("sessions done out of order still show the latest one as Last", async p => {
@@ -890,7 +892,7 @@ check("sessions done out of order still show the latest one as Last", async p =>
   assert.match(await p.locator(".note.hist").first().innerText(), /75 kg×10/);
 });
 
-check("a new day opens on today's session, but never leaves unsaved work", async p => {
+check("a new day opens on the next session, but never leaves unsaved work", async p => {
   await at(p, "2026-06-02T10:00:00Z");
   await log(p, "10", "70", 0);
   await finish(p);
@@ -906,10 +908,29 @@ check("a new day opens on today's session, but never leaves unsaved work", async
   assert.match(await p.innerText(".banner.warn"), /not in History yet/);
   await p.click("#saveOld");
   await p.click("#saveHist");
+  assert.match(await p.innerText(".hitem"), /Wed 3 Jun · Upper Day 2/);
 
   await at(p, "2026-06-09T10:00:00Z");
   await p.reload();
-  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "2tue");
+  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "1thu", "missed days do not skip a session");
+});
+
+check("a session already done out of order is passed over, and Lower Day 3 leads to the next week", async p => {
+  const now = () => Promise.all([p.inputValue("#weekSel"), p.inputValue("#sessSel")]).then(v => v.join(""));
+  for (const [day, session] of [["01", "fri"], ["02", "thu"]]) {
+    await at(p, "2026-06-"+day+"T10:00:00Z");
+    await pick(p, 1, session);
+    await log(p, "10", "20", 3);
+    await finish(p);
+  }
+  await at(p, "2026-06-03T10:00:00Z");
+  await p.reload();
+  assert.equal(await now(), "1sat");
+  await log(p, "10", "20", 3);
+  await finish(p);
+  await at(p, "2026-06-07T10:00:00Z");
+  await p.reload();
+  assert.equal(await now(), "2mon");
 });
 
 check("an old saved workout can be edited from History or replaced with a new one", async p => {
