@@ -1030,3 +1030,29 @@ test("opens from the saved copy on a dead connection and offers new versions", a
   await p.click("#updateBtn", { timeout: 8000 });
   await p.waitForFunction(() => window.newVersion);
 });
+
+check("returning the next morning logs meals to the new day", async p => {
+  await at(p, "2026-06-02T10:00:00Z");
+  await p.reload();
+  await tab(p, "meals");
+  await at(p, "2026-06-03T00:00:00Z");
+  await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await tab(p, "meals");
+  assert.match(await p.innerText(".day-nav-title"), /3 Jun/);
+  await p.locator(".mchk").first().click();
+  assert.deepEqual(Object.keys((await read(p)).mealsByDate), ["2026-06-03"]);
+});
+
+check("small phones show the whole title, and the activity grid fits", async p => {
+  await p.setViewportSize({ width:320, height:568 });
+  const fits = await p.evaluate(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector("h1"));
+    return range.getBoundingClientRect().right <= document.getElementById("plateBtn").getBoundingClientRect().left;
+  });
+  assert.equal(fits, true);
+  await tab(p, "history");
+  await p.click('[data-act="hview"][data-v="progress"]');
+  const cell = await p.locator(".hcell").first().boundingBox();
+  assert.ok(cell.width < 30 && Math.abs(cell.width - cell.height) < 3);
+});
