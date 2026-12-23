@@ -531,18 +531,25 @@ function finishBook(b){
   b.finishedAt = b.lastDoneAt && (now - b.lastDoneAt)/1000 > LATE_FINISH_SEC ? b.lastDoneAt : now;
 }
 
+// Rest is counted only up to the target of the exercise just done. Anything
+// after that is set-up and lifting, which the app cannot see start.
 function syncTiming(b){
-  var done = b.exercises.flatMap(function(e){ return e.sets; })
+  var restAfter = new Map();
+  b.exercises.forEach(function(e){
+    var def = defOf(e), rest = parseRestTarget(def && def.rest).min;
+    e.sets.forEach(function(s){ restAfter.set(s, rest); });
+  });
+  var done = Array.from(restAfter.keys())
     .filter(function(s){ return s.done && s.doneAt!=null; })
     .sort(function(a,c){ return a.doneAt - c.doneAt; });
   var last = null;
-  done.forEach(function(s){
+  done.forEach(function(s, i){
     if(last===null){
       s.restBefore = null;
     } else {
       var base = (s.restStartAt!=null && s.restStartAt>=last && s.restStartAt<=s.doneAt) ? s.restStartAt : last;
       var gap = Math.round((s.doneAt - base)/1000);
-      s.restBefore = gap > MAX_REST_GAP_SEC ? null : Math.max(0, gap);
+      s.restBefore = gap > MAX_REST_GAP_SEC ? null : Math.min(restAfter.get(done[i-1]), Math.max(0, gap));
     }
     last = s.doneAt;
   });
@@ -1031,8 +1038,8 @@ function updateStats(){
   var restSec = b.restStart ? Math.max(0, ((b.finishedAt || now) - b.restStart)/1000) : 0;
   var idle = restSec > MAX_REST_GAP_SEC;
   if(idle) restSec = 0;
-  var restTxt = fmt(restSec);
   var target = lastRestTarget(b);
+  var restTxt = fmt(Math.min(restSec, target.min));
   var restReady = !!b.restStart && !b.finishedAt && restSec >= target.min;
   var restPct = Math.min(100, (restSec / Math.max(1, target.min)) * 100);
 
@@ -1043,7 +1050,7 @@ function updateStats(){
 
   document.getElementById("restV").textContent = restTxt;
   var restL = document.getElementById("restL");
-  restL.textContent = b.finishedAt ? "Rest · finished" : (restReady ? "Rest · ready ("+fmt(target.min)+"+)" : (idle || !b.restStart ? "Rest · tap to start" : "Rest · tap to reset"));
+  restL.textContent = b.finishedAt ? "Rest · finished" : (restReady ? "Rest done · restart" : (idle || !b.restStart ? "Rest · tap to start" : "Rest · tap to reset"));
   restBtn.classList.toggle("rest-ready", restReady);
   restBtn.setAttribute("aria-label", "Rest timer " + restTxt + " " + restL.textContent);
   var bar = document.getElementById("restBar");
@@ -1107,7 +1114,7 @@ function drawModal(){
   if(ui.modal === "settings"){
     var prefs = getPrefs();
     var rows = [
-      { k:"restSound", l:"Rest complete sound", s:"Play a soft chime when your target rest window is reached" },
+      { k:"restSound", l:"Rest complete sound", s:"Play a soft chime when your rest is over and the timer stops" },
       { k:"restFlash", l:"Loud-gym screen flash", s:"Pulse a green border flash when rest target hits" },
       { k:"wakeLock", l:"Keep screen awake", s:"Prevent your phone from dimming during an active workout" },
       { k:"showRir", l:"Show RIR effort column", s:"Add optional Reps-in-Reserve (0–4) selector per set" }
@@ -1368,7 +1375,7 @@ function renderSummary(){
   h += '<div class="kv"><span>Exercises with sets</span><span>'+t.exercisesDone+' / '+b.exercises.length+'</span></div>';
   h += '<div class="kv"><span>Meals done ('+esc(fmtDate(dk))+')</span><span>'+mealsDone+' / '+MEALS.length+'</span></div>';
   if(t.bwSets) h += '<div class="kv"><span>Bodyweight sets</span><span>'+t.bwSets+'</span></div>';
-  h += '<p class="foot-note">Volume counts working sets (entered kg × reps, including added weight) and excludes warm-ups, body mass, assistance and timed carries. Gaps over 45 min are excluded from active time and rest.</p></div>';
+  h += '<p class="foot-note">Volume counts working sets (entered kg × reps, including added weight) and excludes warm-ups, body mass, assistance and timed carries. Rest stops counting at each exercise’s target. Gaps over 45 min are excluded from active time and rest.</p></div>';
 
   h += '<div class="card"><h2>By exercise</h2>';
   var any=false;
