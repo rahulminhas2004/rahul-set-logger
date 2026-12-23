@@ -35,7 +35,6 @@ function shiftDateKey(k, delta){
 function fmtDate(k){ var p=k.split("-"); var d=new Date(+p[0],+p[1]-1,+p[2]); var mon=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; return DAYS[d.getDay()]+" "+d.getDate()+" "+mon[d.getMonth()]; }
 function fmt(sec){ sec=Math.max(0,Math.floor(sec)); var h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60), s=sec%60; return h>0 ? h+":"+pad(m)+":"+pad(s) : m+":"+pad(s); }
 function sessionById(id){ for(var i=0;i<SESSIONS.length;i++) if(SESSIONS[i].id===id) return SESSIONS[i]; return SESSIONS[0]; }
-function todaySessionId(){ return ["mon","mon","tue","wed","thu","fri","sat"][new Date().getDay()] || "mon"; }
 
 function parseRestTarget(restStr){
   if(!restStr) return { min:120, max:180 };
@@ -82,7 +81,7 @@ function getPrefs(){
 // ---------- state ----------
 function fresh(){
   return {
-    v:1, week:"1", sessionId:todaySessionId(), tab:"workout", openedDay:dateKey(),
+    v:1, week:"1", sessionId:SESSIONS[0].id, tab:"workout", openedDay:dateKey(),
     books:{}, mealsByDate:{}, bodyweightByDate:{}, prefs:defaultPrefs(), history:[]
   };
 }
@@ -1003,7 +1002,7 @@ function renderHeader(){
       var o=document.createElement("option"); o.value=String(i); o.textContent="Week "+i; w.appendChild(o);
     }
     SESSIONS.forEach(function(x){
-      var o=document.createElement("option"); o.value=x.id; o.textContent=x.label.replace(" · "," "); s.appendChild(o);
+      var o=document.createElement("option"); o.value=x.id; o.textContent=x.label; s.appendChild(o);
     });
   }
   w.value=state.week; s.value=state.sessionId;
@@ -1019,7 +1018,7 @@ function renderHeader(){
   if(!ui.mealDate || ui.mealDate > today) ui.mealDate = today;
   document.getElementById("dateInd").textContent = fmtDate(today);
   var sess = sessionById(state.sessionId);
-  document.getElementById("sessionSub").textContent = "Wk "+state.week+" · "+sess.label.replace(" · "," ");
+  document.getElementById("sessionSub").textContent = "Wk "+state.week+" · "+sess.label;
   document.body.classList.toggle("show-rir", !!getPrefs().showRir);
   updateStats();
   syncWakeLock();
@@ -1181,7 +1180,7 @@ function renderWorkout(){
 
     var lh = lastFromHistoryLoose(ex.name, b);
     if(lh){
-      h += '<div class="note hist"><span><b>Last ('+esc(fmtDate(lh.h.dateKey))+', '+esc(sessionById(lh.h.sessionId).label.replace(" · "," "))+'):</b> '+esc(lh.done.map(function(s){return setText(s,lh.e,lh.e.def||null);}).join(", "))+'</span><button type="button" class="chip accent" data-act="copylast">↺ Copy weights</button></div>';
+      h += '<div class="note hist"><span><b>Last ('+esc(fmtDate(lh.h.dateKey))+', '+esc(sessionById(lh.h.sessionId).label)+'):</b> '+esc(lh.done.map(function(s){return setText(s,lh.e,lh.e.def||null);}).join(", "))+'</span><button type="button" class="chip accent" data-act="copylast">↺ Copy weights</button></div>';
       var cue = progressionCue(def, lh);
       if(cue) h += '<div class="note prog-cue">'+esc(cue)+'</div>';
     } else if(def && def.note){
@@ -1555,7 +1554,7 @@ function renderHistory(){
       var t = x.totals||{};
       var meals = mergedMealsForHistory(x);
       var md = MEALS.filter(function(mm){ return mealOf(meals,mm.id).eaten; }).length;
-      h += '<div class="hitem" data-h="'+esc(x.id)+'"><div class="t"><div class="t-info"><h2>'+esc(fmtDate(x.dateKey))+' · '+esc(sessionById(x.sessionId).label.replace(" · "," "))+'</h2><div class="meta">Week '+esc(x.week)+' · '+t.done+'/'+t.planned+' sets · '+volumeText(t.volume||0)+' kg · meals '+md+'/'+MEALS.length+(t.elapsedSec?' · '+fmt(t.elapsedSec):'')+'</div></div>';
+      h += '<div class="hitem" data-h="'+esc(x.id)+'"><div class="t"><div class="t-info"><h2>'+esc(fmtDate(x.dateKey))+' · '+esc(sessionById(x.sessionId).label)+'</h2><div class="meta">Week '+esc(x.week)+' · '+t.done+'/'+t.planned+' sets · '+volumeText(t.volume||0)+' kg · meals '+md+'/'+MEALS.length+(t.elapsedSec?' · '+fmt(t.elapsedSec):'')+'</div></div>';
       h += '<div class="t-acts"><button class="btn sm" data-act="hedit">Edit</button><button class="btn sm" data-act="hcopy">Copy</button><button class="btn sm danger" data-act="hdelask" aria-label="Delete session">Delete</button></div></div>';
       if(ui.deleteHistId === x.id){
         h += '<div class="confirm">Delete this saved session from History? Your meals for '+esc(fmtDate(x.dateKey))+' are kept.<div class="btns"><button class="btn sm" data-act="hdelno">Cancel</button><button class="btn sm danger" data-act="hdelyes">Yes, delete</button></div></div>';
@@ -1664,25 +1663,37 @@ function bookFromHistory(h){
   return b;
 }
 
-// A new day opens on that day's session, and on the next week once this week's
-// is done. Week 8 leads back to week 1. Unsaved work always stays on screen.
-function advanceToToday(){
+// Sessions run in order, whatever the weekday. This is the one after the latest
+// saved session, passing over any already done out of order.
+function nextSession(today){
+  var last = state.history.slice().sort(compareHistoryChron).pop();
+  if(!last) return null;
+  var week = Number(last.week), i = SESSIONS.indexOf(sessionById(last.sessionId));
+  function doneRecently(key){
+    return state.history.some(function(h){ return h.bookKey === key && Math.abs(daysBetween(h.dateKey, today)) < CYCLE_GAP_DAYS; });
+  }
+  for(var n = 0; n < SESSIONS.length * 8; n++){
+    if(++i === SESSIONS.length){ i = 0; week = week % 8 + 1; }
+    if(!doneRecently(week+":"+SESSIONS[i].id)) break;
+  }
+  return { week:String(week), sessionId:SESSIONS[i].id };
+}
+
+// A new day opens on the next session. Week 8 leads back to week 1. Unsaved
+// work always stays on screen.
+function advanceToNext(){
   var today = dateKey();
   if(state.openedDay === today) return false;
   state.openedDay = today;
   var current = state.books[bkey()];
   if(current && hasUnsavedWork(current, bkey())) return false;
-  var sid = todaySessionId(), week = Number(state.week)||1;
-  var recent = state.history.some(function(h){
-    var age = daysBetween(h.dateKey, today);
-    return h.bookKey === week+":"+sid && age > 0 && age < CYCLE_GAP_DAYS;
-  });
-  if(recent) week = week % 8 + 1;
-  var key = week+":"+sid, old = state.books[key];
-  if(old && linkedEntryFor(old, key) && !hasUnsavedWork(old, key) && daysBetween(linkedEntryFor(old, key).dateKey, today) >= CYCLE_GAP_DAYS) delete state.books[key];
+  var next = nextSession(today);
+  if(!next) return false;
+  var key = next.week+":"+next.sessionId, old = state.books[key];
+  if(old && linkedEntryFor(old, key) && !hasUnsavedWork(old, key)) delete state.books[key];
   if(state.tab === "summary" || state.tab === "history") state.tab = "workout";
-  state.week = String(week);
-  state.sessionId = sid;
+  state.week = next.week;
+  state.sessionId = next.sessionId;
   sessionChanged();
   return true;
 }
@@ -2128,7 +2139,7 @@ app.addEventListener("click", function(ev){
     if(!elinked || elinked.id !== eh.id){
       if(hasUnsavedWork(ebook, eh.bookKey)){
         ui.histStatus = {};
-        ui.histStatus[eid] = "Week "+eh.week+" "+sessionById(eh.sessionId).label.replace(" · "," ")+" has an unsaved workout. Save or clear it first, then edit this one.";
+        ui.histStatus[eid] = "Week "+eh.week+" "+sessionById(eh.sessionId).label+" has an unsaved workout. Save or clear it first, then edit this one.";
         render(false);
         return;
       }
@@ -2306,7 +2317,7 @@ document.getElementById("restStat").addEventListener("click", function(){
 function onWake(){ if(!rollover()) updateStats(); syncWakeLock(); }
 setInterval(onWake, 1000);
 // Only a return to the app may change the session, never the clock alone.
-function onReturn(){ if(!ui.modal && advanceToToday()) render(false); onWake(); }
+function onReturn(){ if(!ui.modal && advanceToNext()) render(false); onWake(); }
 document.addEventListener("visibilitychange", function(){ if(document.visibilityState==="visible") onReturn(); else syncWakeLock(); });
 window.addEventListener("pageshow", onReturn);
 
@@ -2335,7 +2346,7 @@ window.addEventListener("storage", function(e){
   }
 });
 
-advanceToToday();
+advanceToNext();
 render(false);
 document.getElementById("updateBtn").addEventListener("click", function(){ location.reload(); });
 if("serviceWorker" in navigator && window.isSecureContext && /^https?:$/.test(location.protocol)){

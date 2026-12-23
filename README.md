@@ -1,10 +1,10 @@
 # Rahul's Workout Set Logger
 
-A fast, offline-first mobile workout, bodyweight, and meal log for the eight-week Upper/Lower A/B/C program. [Open the app](https://rahul-set-logger.netlify.app).
+A fast, offline-first mobile workout, bodyweight, and meal log for the eight-week Upper/Lower program (Upper and Lower Days 1–3). [Open the app](https://rahul-set-logger.netlify.app).
 
 ## Features
 
-- **Smart gym logging:** Each new day opens on that day's session, and on the next week once this week's is saved (week 8 leads back to week 1). A workout with unsaved sets stays on screen until you save or clear it. Tap any set number (`1`, `2`, `3`) to mark **Warm-up (`W`)** or **Drop (`D`)** sets (warm-ups are excluded from working-set volume and counts). Optional **RIR (0–4)** effort column in Settings.
+- **Smart gym logging:** Sessions follow their order, not the weekday. Each new day opens on the one after your last saved session (week 8 leads back to week 1). A workout with unsaved sets stays on screen until you save or clear it. Tap any set number (`1`, `2`, `3`) to mark **Warm-up (`W`)** or **Drop (`D`)** sets (warm-ups are excluded from working-set volume and counts). Optional **RIR (0–4)** effort column in Settings.
 - **Live PRs & double-progression cues:** Marks the best set of an exercise as a `🏆 PR` when it beats everything logged on earlier dates, including earlier runs of the program. Suggests more load only after every planned set reaches the top of its rep range at one weight. **Copy weights** and **Fill** only touch sets that are not ticked.
 - **Machine taken? 1-tap Swap:** Every exercise includes planned backup swaps (`⇄ Swap`) that keep the slot's sets and rest targets. Ticked sets stay under the exercise they were done on, and only the remaining sets move.
 - **Rest timer, Wake Lock & Plate Calculator:** Live target-rest progress bar with optional sound chime + loud-gym green screen flash, Screen Wake Lock, and a metric barbell / per-side plate calculator.
