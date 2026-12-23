@@ -7,22 +7,25 @@ const { chromium } = require("playwright");
 
 const key = "rahul_set_logger_v1";
 let server, browser, url;
+let hold = false; // Leave requests unanswered, like one bar of gym signal.
+const edited = {}; // File contents to serve in place of the ones on disk.
 before(async () => {
   const types = {html:"text/html", js:"text/javascript", svg:"image/svg+xml", json:"application/json", png:"image/png"};
   server = http.createServer((req, res) => {
+    if (hold) return;
     const name = req.url === "/" ? "index.html" : req.url.slice(1);
     if (!/^(index\.html|app\.js|sw\.js|manifest\.json|icon\.svg|icon-(180|192|512)\.png)$/.test(name)) {
       return res.writeHead(404).end();
     }
     const ext = name.split(".").pop();
     res.setHeader("Content-Type", types[ext] + (ext === "png" ? "" : "; charset=utf-8"));
-    res.end(fs.readFileSync(__dirname + "/" + name));
+    res.end(edited[name] || fs.readFileSync(__dirname + "/" + name));
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   url = "http://127.0.0.1:" + server.address().port;
   browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || undefined});
 });
-after(async () => { await browser?.close(); server?.close(); });
+after(async () => { await browser?.close(); server?.closeAllConnections(); server?.close(); });
 
 const read = p => p.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
 const tab = (p, name) => p.click('[data-tab="'+name+'"]');
@@ -338,7 +341,7 @@ check("forgetting Finish overnight, pre-filling early, and next-day reticks keep
   await p.click("#saveHist");
   const saved3 = (await read(p)).history.find(h => h.week === "3");
   assert.equal(saved3.totals.elapsedSec, 180);
-  assert.equal(saved3.totals.avgRest, 180);
+  assert.equal(saved3.totals.avgRest, 90);
 });
 
 check("clearing and redoing a session on the same day keeps the earlier saved History entry", async p => {
@@ -515,7 +518,8 @@ check("unticking and reticking the only set of a saved session next day does not
 
   await p.clock.setFixedTime(new Date("2026-06-02T10:00:00Z"));
   await p.reload();
-  await tab(p, "workout");
+  await tab(p, "history");
+  await p.click('[data-act="hedit"]');
   await row(p, 0).locator(".chk").click();
   await p.waitForTimeout(320);
   await row(p, 0).locator(".chk").click();
@@ -721,9 +725,308 @@ check("bodyweight tracking, Progress analytics (heatmap, muscles, SVG charts) an
   await p.click("#exportCsvBtn");
   const csvPath = await (await dlPromise).path();
   const csv = fs.readFileSync(csvPath, "utf8");
-  assert.match(csv, /^date,week,session,exercise,set_number,set_type,reps,weight,volume_kg,e1rm_kg,rir,rest_sec/);
+  assert.match(csv, /^\uFEFFdate,week,session,exercise,set_number,set_type,reps,weight,volume_kg,e1rm_kg,rir,rest_sec/);
   assert.match(csv, /Hack squat/);
 });
 
+const at = (p, time) => p.clock.setFixedTime(new Date(time));
+const exercise = (p, name) => p.locator(".ex", { has: p.locator("h2", { hasText: name }) });
+const names = p => p.locator(".ex h2").allInnerTexts();
+async function finish(p) {
+  await p.click("#finishBtn");
+  await p.click("#saveHist");
+}
+async function pick(p, week, session) {
+  await tab(p, "workout");
+  await p.selectOption("#weekSel", String(week));
+  await p.selectOption("#sessSel", session);
+}
+async function sets(p, list, from=0) {
+  for (let i=0; i<list.length; i++) await log(p, list[i][0], list[i][1], from + i);
+}
 
+check("assisted reps never beat strict ones, and weighted sets do", async p => {
+  await at(p, "2026-06-01T10:00:00Z");
+  await pick(p, 1, "mon");
+  await sets(p, [["5","BW"],["5","BW"],["5","BW"]]);
+  await finish(p);
 
+  await at(p, "2026-06-08T10:00:00Z");
+  await pick(p, 2, "mon");
+  await sets(p, [["8","BW-20"],["8","BW-20"],["8","BW-20"]]);
+  assert.equal(await p.locator(".pr-pill").count(), 0);
+  await finish(p);
+
+  await at(p, "2026-06-15T10:00:00Z");
+  await pick(p, 3, "mon");
+  assert.match(await p.locator(".prog-cue").first().innerText(), /BW-17\.5 kg/);
+  await sets(p, [["5","BW+5"],["5","BW+5"]]);
+  assert.equal(await p.locator(".pr-pill").count(), 1, "one record per exercise, not one per set");
+});
+
+check("assisted machine numbers count as help, so less help is progress", async p => {
+  await at(p, "2026-06-01T10:00:00Z");
+  await pick(p, 1, "mon");
+  const swap = async () => {
+    await p.locator('[data-act="openswap"]').first().click();
+    await p.locator('[data-act="doswap"]', { hasText: "Assisted pull-up machine" }).click();
+  };
+  await swap();
+  await sets(p, [["5","30"],["5","30"],["5","30"]]);
+  assert.equal(await p.innerText("#volV"), "0 kg");
+  await finish(p);
+  assert.match(await p.innerText(".hitem"), /BW-30×5/);
+
+  await at(p, "2026-06-08T10:00:00Z");
+  await pick(p, 2, "mon");
+  await swap();
+  assert.match(await p.locator(".prog-cue").first().innerText(), /BW-27\.5 kg/);
+  await log(p, "5", "40", 0);
+  assert.equal(await p.locator(".pr-pill").count(), 0);
+  await log(p, "5", "20", 1);
+  assert.equal(await p.locator(".pr-pill").count(), 1);
+});
+
+check("adding load is suggested only after every planned set earns it", async p => {
+  await at(p, "2026-06-02T10:00:00Z");
+  await log(p, "12", "70", 0);
+  await finish(p);
+  await at(p, "2026-06-09T10:00:00Z");
+  await pick(p, 2, "tue");
+  assert.match(await p.locator(".prog-cue").first().innerText(), /complete all 3 sets at 70 kg/i);
+});
+
+check("a mid-exercise swap keeps ticked sets under the exercise they were done on", async p => {
+  await at(p, "2026-06-02T10:00:00Z");
+  await log(p, "12", "70", 0);
+  const swap = async (from, to) => {
+    await exercise(p, from).locator('[data-act="openswap"]').click();
+    await exercise(p, from).locator('[data-act="doswap"]', { hasText: to }).click();
+  };
+  await swap("Hack squat", "45-degree leg press");
+  assert.deepEqual((await names(p)).slice(0, 2), ["Hack squat", "45-degree leg press"]);
+  assert.equal(await p.innerText("#setsV"), "1 / 13");
+  assert.equal(await row(p, 1).locator('[data-f="weight"]').inputValue(), "", "a new machine needs its own weight");
+  await log(p, "10", "50/side", 1);
+  await finish(p);
+  const text = await p.innerText(".hitem");
+  assert.match(text, /Hack squat: 70 kg×12/);
+  assert.match(text, /45-degree leg press: 50\/side×10/);
+
+  await pick(p, 1, "tue");
+  await swap("45-degree leg press", "Restore Hack squat");
+  assert.equal(await exercise(p, "Hack squat").locator(".set").count(), 2);
+  assert.equal(await exercise(p, "45-degree leg press").locator(".set").count(), 1);
+  p.once("dialog", d => d.accept());
+  await swap("45-degree leg press", "Restore Hack squat");
+  assert.equal((await names(p)).filter(n => n === "Hack squat").length, 1);
+  assert.equal(await exercise(p, "Hack squat").locator(".set").count(), 3);
+
+  await at(p, "2026-06-09T10:00:00Z");
+  await pick(p, 2, "tue");
+  assert.doesNotMatch(await p.locator(".prog-cue").first().innerText(), /progress to/);
+});
+
+check("weight shortcuts never change a ticked set", async p => {
+  await pick(p, 1, "mon");
+  await sets(p, [["5","BW"],["5","BW"]]);
+  await exercise(p, "pull-up").getByRole("button", { name: "+5", exact: true }).click();
+  assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "BW");
+  assert.equal(await row(p, 2).locator('[data-f="weight"]').inputValue(), "+5");
+  await row(p, 2).locator('[data-f="reps"]').fill("4");
+  await row(p, 2).locator(".chk").click();
+  assert.equal(await exercise(p, "pull-up").getByRole("button", { name: "+5", exact: true }).count(), 0);
+});
+
+check("ticking a set with a blank weight logs the weight shown in the box", async p => {
+  await log(p, "10", "70", 0);
+  assert.equal(await row(p, 1).locator('[data-f="weight"]').getAttribute("placeholder"), "70");
+  await log(p, "9", "", 1);
+  assert.equal(await p.innerText("#volV"), "1,330 kg");
+  await pick(p, 1, "mon");
+  await log(p, "5", "+5", 0);
+  await log(p, "5", "", 1);
+  await tab(p, "summary");
+  assert.match(await p.innerText("#logPre"), /BW\+5×5, BW\+5×5/);
+});
+
+check("a warm-up weight is not offered for working sets", async p => {
+  await row(p, 0).locator(".n").click();
+  await log(p, "10", "40", 0);
+  assert.equal(await row(p, 1).locator('[data-f="weight"]').getAttribute("placeholder"), "kg");
+  await log(p, "10", "", 1);
+  assert.match(await p.innerText("#setsV"), /^0 /);
+});
+
+check("a second run of the program has its own week totals and earlier runs count as history", async p => {
+  await at(p, "2026-06-02T10:00:00Z");
+  await log(p, "10", "70", 0);
+  await finish(p);
+  await at(p, "2026-07-21T10:00:00Z");
+  await pick(p, 8, "tue");
+  await log(p, "10", "90", 0);
+  await finish(p);
+
+  await at(p, "2026-07-28T10:00:00Z");
+  await p.reload();
+  assert.equal(await p.inputValue("#weekSel"), "1");
+  assert.match(await p.innerText("#setsV"), /^0 \//);
+  assert.match(await p.locator(".note.hist").first().innerText(), /90 kg×10/);
+  await log(p, "10", "80", 0);
+  assert.equal(await p.locator(".pr-pill").count(), 0);
+  await tab(p, "summary");
+  assert.match(await p.innerText("#app"), /Week 1 sessions saved\s*0 of 6/);
+  await p.click("#saveHist");
+  assert.equal((await read(p)).history.length, 3);
+});
+
+check("sessions done out of order still show the latest one as Last", async p => {
+  await at(p, "2026-06-02T10:00:00Z");
+  await pick(p, 2, "tue");
+  await log(p, "10", "75", 0);
+  await finish(p);
+  await at(p, "2026-06-03T10:00:00Z");
+  await pick(p, 1, "tue");
+  assert.match(await p.locator(".note.hist").first().innerText(), /75 kg×10/);
+});
+
+check("a new day opens on today's session, but never leaves unsaved work", async p => {
+  await at(p, "2026-06-02T10:00:00Z");
+  await log(p, "10", "70", 0);
+  await finish(p);
+  await at(p, "2026-06-03T10:00:00Z");
+  await p.reload();
+  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "1wed");
+  assert.equal(await p.isVisible("#sessionBar"), true);
+  await log(p, "5", "BW", 0);
+
+  await at(p, "2026-06-04T10:00:00Z");
+  await p.reload();
+  assert.equal(await p.inputValue("#sessSel"), "wed");
+  assert.match(await p.innerText(".banner.warn"), /not in History yet/);
+  await p.click("#saveOld");
+  await p.click("#saveHist");
+
+  await at(p, "2026-06-09T10:00:00Z");
+  await p.reload();
+  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "2tue");
+});
+
+check("an old saved workout can be edited from History or replaced with a new one", async p => {
+  await at(p, "2026-06-02T10:00:00Z");
+  await log(p, "10", "70", 0);
+  await finish(p);
+  await at(p, "2026-06-05T10:00:00Z");
+  await tab(p, "history");
+  await p.click('[data-act="hedit"]');
+  await p.click("#startFresh");
+  assert.match(await p.innerText("#setsV"), /^0 \//);
+  await log(p, "10", "72.5", 0);
+
+  await tab(p, "history");
+  await p.click('[data-act="hedit"]');
+  assert.match(await p.innerText(".hitem .status"), /unsaved workout/);
+  await finish(p);
+  await p.locator('.hitem', { hasText: "70 kg" }).locator('[data-act="hedit"]').click();
+  await row(p, 0).locator('[data-f="reps"]').fill("11");
+  await finish(p);
+  const history = (await read(p)).history;
+  assert.equal(history.length, 2);
+  assert.deepEqual(history.map(h => h.dateKey+" "+h.totals.volume).sort(), ["2026-06-02 770", "2026-06-05 725"]);
+});
+
+check("finishing late does not add idle time", async p => {
+  const start = Date.parse("2026-06-02T10:00:00Z");
+  await p.clock.setFixedTime(start);
+  await log(p, "10", "70", 0);
+  await p.clock.setFixedTime(start + 3 * 60000);
+  await log(p, "10", "70", 1);
+  await p.clock.setFixedTime(start + 43 * 60000);
+  await p.click("#finishBtn");
+  assert.equal(await p.innerText("#elapsedV"), "3:00");
+  await tab(p, "workout");
+  await p.clock.setFixedTime(start + 44 * 60000);
+  await row(p, 1).locator(".chk").click();
+  await p.waitForTimeout(320);
+  await row(p, 1).locator(".chk").click();
+  await p.click("#finishBtn");
+  assert.equal(await p.innerText("#elapsedV"), "3:00");
+});
+
+check("bodyweight accepts common formats, explains mistakes and saves on leaving the box", async p => {
+  await tab(p, "meals");
+  for (const [text, kg] of [["74,2", 74.2], ["75.1 kg", 75.1]]) {
+    await p.fill("#bwInp", text);
+    await p.click("#bwSaveBtn");
+    assert.equal(Object.values((await read(p)).bodyweightByDate)[0], kg);
+  }
+  await p.fill("#bwInp", "742");
+  await p.click("#bwSaveBtn");
+  assert.match(await p.innerText("#bwErr"), /20 to 350/);
+  assert.equal(await p.inputValue("#bwInp"), "742");
+  await p.fill("#bwInp", "76");
+  await p.locator(".mchk").first().click();
+  assert.equal(await p.locator(".mchk").first().getAttribute("aria-pressed"), "true");
+  assert.equal(Object.values((await read(p)).bodyweightByDate)[0], 76);
+});
+
+check("a settings change reaches other tabs", async (p, c) => {
+  const other = await c.newPage();
+  await other.goto(url);
+  await p.click("#settingsBtn");
+  await p.click('[data-k="showRir"]');
+  await other.waitForSelector("body.show-rir", { state: "attached" });
+  await log(other, "8", "50", 0);
+  assert.equal((await read(p)).prefs.showRir, true);
+});
+
+check("dialogs hold focus and return it", async p => {
+  await p.focus("#settingsBtn");
+  await p.keyboard.press("Enter");
+  const inside = () => p.evaluate(() => document.getElementById("modalSheet").contains(document.activeElement));
+  assert.equal(await inside(), true);
+  await p.keyboard.press("Tab");
+  await p.keyboard.press("Space");
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.k), "restSound");
+  for (let i=0; i<8; i++) await p.keyboard.press("Tab");
+  assert.equal(await p.evaluate(() => !!document.activeElement.closest("header,main,nav")), false);
+  await p.keyboard.press("Escape");
+  assert.equal(await p.evaluate(() => document.activeElement.id), "settingsBtn");
+});
+
+check("Netlify's badge never covers the navigation or a dialog", async p => {
+  await p.evaluate(() => {
+    const f = document.createElement("iframe");
+    f.id = "nl-badge-frame";
+    f.style.cssText = "position:fixed;right:0;bottom:0;width:201px;height:64px;border:0;z-index:2147483645";
+    document.body.append(f);
+  });
+  for (const size of [{ width:320, height:568 }, { width:375, height:812 }, { width:812, height:375 }]) {
+    await p.setViewportSize(size);
+    for (const name of ["summary", "history", "meals", "workout"]) await tab(p, name);
+    await p.click("#settingsBtn");
+    await p.locator('.switch').last().click();
+    await p.click('[data-act="closemodal"]');
+  }
+});
+
+test("opens from the saved copy on a dead connection and offers new versions", async t => {
+  const context = await browser.newContext();
+  t.after(() => { hold = false; delete edited["app.js"]; return context.close(); });
+  const p = await context.newPage();
+  await p.goto(url);
+  await p.waitForFunction(() => navigator.serviceWorker.controller);
+  await p.waitForFunction(async () => (await (await caches.open((await caches.keys())[0])).keys()).length === 7);
+  hold = true;
+  await p.goto(url, { waitUntil: "commit", timeout: 3000 });
+  await p.waitForSelector(".set", { timeout: 3000 });
+  hold = false;
+  server.closeAllConnections();
+
+  await p.waitForTimeout(2500);
+  assert.equal(await p.isVisible("#updateBar"), false);
+  edited["app.js"] = fs.readFileSync(__dirname + "/app.js", "utf8") + "\nwindow.newVersion = true;";
+  await p.reload();
+  await p.click("#updateBtn", { timeout: 8000 });
+  await p.waitForFunction(() => window.newVersion);
+});
