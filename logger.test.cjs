@@ -1027,6 +1027,40 @@ check("finishing late does not add idle time", async p => {
   assert.equal(await p.innerText("#elapsedV"), "3:00");
 });
 
+check("one tap logs every meal, keeps notes, and undo only clears what it ticked", async p => {
+  await at(p, "2026-06-02T10:00:00Z");
+  await log(p, "10", "70");
+  await finish(p);
+  await tab(p, "meals");
+  assert.equal(await p.innerText("#mealAll"), "Log all 4 meals");
+  await p.locator('[data-meal="lunch"] .mchk').click();
+  await p.locator('[data-meal="dinner"] textarea').fill("Extra rice");
+  assert.equal(await p.innerText("#mealAll"), "Log the other 3 meals");
+  const eaten = async () => {
+    const s = await read(p), day = s.mealsByDate["2026-06-02"];
+    assert.deepEqual(["breakfast", "lunch", "preworkout", "dinner"].map(m => !!day[m]?.eaten), ["breakfast", "lunch", "preworkout", "dinner"].map(m => s.history[0].meals[m].eaten), "History matches");
+    return Object.keys(day).filter(m => day[m].eaten).sort();
+  };
+  await p.click("#mealAll");
+  assert.deepEqual(await eaten(), ["breakfast", "dinner", "lunch", "preworkout"]);
+  assert.equal((await read(p)).mealsByDate["2026-06-02"].dinner.note, "Extra rice");
+  await p.click("#mealAllUndo");
+  assert.deepEqual(await eaten(), ["lunch"]);
+  assert.equal(await p.locator('[data-meal="dinner"] textarea').inputValue(), "Extra rice");
+
+  // A single tick afterwards ends the undo, and past days work the same way.
+  await p.click("#mealAll");
+  await p.locator('[data-meal="dinner"] .mchk').click();
+  assert.equal(await p.innerText("#mealAll"), "Log the other meal");
+  await p.click("#mealPrev");
+  await p.click("#mealAll");
+  await p.reload();
+  assert.equal(await p.locator("#mealAllUndo").count(), 0);
+  const days = (await read(p)).mealsByDate;
+  assert.equal(Object.values(days["2026-06-01"]).filter(m => m.eaten).length, 4);
+  assert.equal(days["2026-06-02"].dinner.eaten, false);
+});
+
 check("bodyweight accepts common formats, explains mistakes and saves on leaving the box", async p => {
   await tab(p, "meals");
   for (const [text, kg] of [["74,2", 74.2], ["75.1 kg", 75.1]]) {

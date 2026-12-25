@@ -1468,6 +1468,9 @@ function renderMeals(){
   h += '<div class="kv" style="padding:0"><span><b>Meals done</b> · '+esc(fmtDate(dk))+'</span><span>'+done+' / '+MEALS.length+'</span></div>';
   h += '<div class="bar"><i style="width:'+(done/MEALS.length*100)+'%"></i></div>';
   h += '<p class="foot-note" style="margin-top:8px">Daily plan: ~2,000 kcal, 130–140 g protein, 4 meals, no beef. Chicken &amp; rice cooked weight, oats dry, egg whites liquid, oil counted once.</p>';
+  var undo = ui.mealsUndo && ui.mealsUndo.day === dk;
+  if(done < MEALS.length) h += '<button class="btn primary block" id="mealAll">'+(done ? 'Log the other '+(MEALS.length-done === 1 ? 'meal' : (MEALS.length-done)+' meals') : 'Log all '+MEALS.length+' meals')+'</button>';
+  else if(undo) h += '<button class="btn block" id="mealAllUndo">All meals logged · Undo</button>';
   h += '</div>';
 
   MEALS.forEach(function(x){
@@ -2174,8 +2177,20 @@ app.addEventListener("click", function(ev){
     return;
   }
 
+  if(btn.id === "mealAll" || btn.id === "mealAllUndo"){
+    if(rollover()) return;
+    var dkAll = ui.mealDate || dateKey(), mAll = mealsForDate(dkAll, true), eat = btn.id === "mealAll";
+    var ids = eat ? MEALS.map(function(x){ return x.id; }).filter(function(x){ return !mealOf(mAll, x).eaten; }) : ui.mealsUndo.ids;
+    ids.forEach(function(x){ mAll[x] = { eaten:eat, note:mealOf(mAll, x).note||"" }; });
+    ui.mealsUndo = eat ? { day:dkAll, ids:ids } : null;
+    syncMealsToHistory(dkAll);
+    render();
+    return;
+  }
+
   if(act === "meal"){
     if(rollover()) return;
+    ui.mealsUndo = null;
     var dkMeal = ui.mealDate || dateKey();
     var m = mealsForDate(dkMeal, true);
     var id = btn.closest("[data-meal]").dataset.meal;
