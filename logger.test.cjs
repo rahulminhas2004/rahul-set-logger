@@ -1041,9 +1041,11 @@ check("one tap logs every meal, keeps notes, and undo only clears what it ticked
     assert.deepEqual(["breakfast", "lunch", "preworkout", "dinner"].map(m => !!day[m]?.eaten), ["breakfast", "lunch", "preworkout", "dinner"].map(m => s.history[0].meals[m].eaten), "History matches");
     return Object.keys(day).filter(m => day[m].eaten).sort();
   };
-  await p.click("#mealAll");
-  assert.deepEqual(await eaten(), ["breakfast", "dinner", "lunch", "preworkout"]);
+  const spot = await p.locator("#mealAll").boundingBox();
+  await p.mouse.dblclick(spot.x + 20, spot.y + 20);
+  assert.deepEqual(await eaten(), ["breakfast", "dinner", "lunch", "preworkout"], "a double tap does not undo");
   assert.equal((await read(p)).mealsByDate["2026-06-02"].dinner.note, "Extra rice");
+  await p.waitForTimeout(700);
   await p.click("#mealAllUndo");
   assert.deepEqual(await eaten(), ["lunch"]);
   assert.equal(await p.locator('[data-meal="dinner"] textarea').inputValue(), "Extra rice");

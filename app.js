@@ -2179,10 +2179,12 @@ app.addEventListener("click", function(ev){
 
   if(btn.id === "mealAll" || btn.id === "mealAllUndo"){
     if(rollover()) return;
+    // Undo appears under the same finger, so a double tap must not clear the meals.
+    if(btn.id === "mealAllUndo" && (!ui.mealsUndo || performance.now() - ui.mealsUndo.perf < 600)) return;
     var dkAll = ui.mealDate || dateKey(), mAll = mealsForDate(dkAll, true), eat = btn.id === "mealAll";
     var ids = eat ? MEALS.map(function(x){ return x.id; }).filter(function(x){ return !mealOf(mAll, x).eaten; }) : ui.mealsUndo.ids;
     ids.forEach(function(x){ mAll[x] = { eaten:eat, note:mealOf(mAll, x).note||"" }; });
-    ui.mealsUndo = eat ? { day:dkAll, ids:ids } : null;
+    ui.mealsUndo = eat ? { day:dkAll, ids:ids, perf:performance.now() } : null;
     syncMealsToHistory(dkAll);
     render();
     return;
