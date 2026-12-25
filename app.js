@@ -3,7 +3,7 @@
 var KEY = "rahul_set_logger_v1";
 var SESSIONS = DATA.S, MEALS = DATA.M;
 // Bump when the program changes so much that it should start again at week 1.
-var PLAN = 2, WEEKS = 8;
+var PLAN = 2;
 var DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 var MUSCLE_LIST = ["Chest","Back","Quads","Hamstrings","Glutes","Shoulders","Biceps","Triceps","Calves","Abs"];
 var MAX_REST_GAP_SEC = 45 * 60;
@@ -38,19 +38,14 @@ function shiftDateKey(k, delta){
 function fmtDate(k){ var p=k.split("-"); var d=new Date(+p[0],+p[1]-1,+p[2]); var mon=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; return DAYS[d.getDay()]+" "+d.getDate()+" "+mon[d.getMonth()]; }
 function fmt(sec){ sec=Math.max(0,Math.floor(sec)); var h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60), s=sec%60; return h>0 ? h+":"+pad(m)+":"+pad(s) : m+":"+pad(s); }
 function sessionById(id){ for(var i=0;i<SESSIONS.length;i++) if(SESSIONS[i].id===id) return SESSIONS[i]; return SESSIONS[0]; }
-// "sets" is one number, or one per week. 0 means not trained that week, and a
-// row that is always 0 is a retired exercise kept so old History still reads.
-function setsIn(def, week){ return Array.isArray(def.sets) ? def.sets[week-1] : def.sets; }
-function sessionsIn(week){
-  return SESSIONS.filter(function(s){ return s.exercises.some(function(d){ return setsIn(d, week) > 0; }); });
+// Every week is the same and the weeks never run out. A row with 0 sets is a
+// retired exercise kept so old History still reads.
+function planned(def){ return def.sets > 0; }
+var PLANNED = SESSIONS.filter(function(s){ return s.exercises.some(planned); });
+function currentProgram(){
+  var s = sessionById(state.sessionId);
+  return { id:s.id, label:s.label, exercises:s.exercises.filter(planned) };
 }
-function program(week, sessId){
-  var s = sessionById(sessId);
-  return { id:s.id, label:s.label, exercises:s.exercises.map(function(d){
-    return Object.assign({}, d, { sets:setsIn(d, week) });
-  }).filter(function(d){ return d.sets > 0; }) };
-}
-function currentProgram(){ return program(state.week, state.sessionId); }
 function planOf(x){ return (x && x.plan) || 1; }
 
 function parseRestTarget(restStr){
@@ -111,7 +106,7 @@ function parseBackup(raw){
   function validDay(x){
     return typeof x === "string" && /^\d{4}-\d\d-\d\d$/.test(x) && dateKey(new Date(x+"T12:00:00"))===x;
   }
-  function validKey(k){ return /^[1-8]:(mon|tue|wed|arm1|fri|thu|arm2|sat)$/.test(k); }
+  function validKey(k){ return /^[1-9]\d{0,3}:(mon|tue|wed|arm1|fri|thu|arm2|sat)$/.test(k); }
   function validId(id){ return typeof id==="string" && /^[a-zA-Z0-9_-]+$/.test(id); }
   function uniqueIds(list){
     var seen = new Set();
@@ -247,10 +242,17 @@ function showStorage(){
   document.getElementById("recoverBtn").hidden=storageIssue!=="damaged";
 }
 
+// Safari keeps the whole log at two bytes a character if any character needs it,
+// so one dash in "8–12" would halve the room. Escaped, it reads back the same.
+// Going through bytes makes Safari drop the wide form it already picked.
+function compact(data){
+  var ascii = JSON.stringify(data).replace(/[^\x00-\x7f]/g, function(c){ return "\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"); });
+  return new TextDecoder().decode(new TextEncoder().encode(ascii));
+}
 function save(replacement){
   if(storageIssue==="damaged" && !replacement) return false;
   try {
-    var next=JSON.stringify(replacement || state);
+    var next=compact(replacement || state);
     if(localStorage.getItem(KEY)!==storedRaw) storageIssue="conflict";
     else {
       if(next!==storedRaw){ localStorage.setItem(KEY,next); logChanged(); }
@@ -436,7 +438,7 @@ function programDef(ex, sessId){
   return ex.def || null;
   // The workout's own copy knows how many sets were planned when it was made.
   function withSets(d){
-    return Object.assign({}, d, { sets:(ex.def && Number(ex.def.sets)) || setsIn(d, state.week) || ex.sets.length });
+    return Object.assign({}, d, { sets:(ex.def && Number(ex.def.sets)) || d.sets || ex.sets.length });
   }
 }
 
@@ -735,8 +737,8 @@ function compareHistoryChron(a, b){
   return historyTime(a) - historyTime(b);
 }
 
-// The eight weeks can be run more than once. A new program, a big step back in week number, or
-// the same session weeks later, starts a new run of the program.
+// Week numbers can be used again. A new program, a big step back in week number, or
+// the same session weeks later, starts a new run.
 function weekHistory(week, b){
   var linked = linkedHistoryEntry(b);
   var list = state.history.slice();
@@ -764,7 +766,7 @@ function weekSessionsSaved(week, b){
 function normName(n){ return String(n||"").replace(/\s*\(.*?\)\s*/g," ").trim().toLowerCase(); }
 
 // "Before" is decided by when a workout happened, never by its week number, so
-// sessions done out of order and repeat runs of the program still count.
+// sessions done out of order and repeated week numbers still count.
 function isPriorHistory(h, currentBook){
   var linked = linkedHistoryEntry(currentBook);
   if(linked && h.id === linked.id) return false;
@@ -1122,16 +1124,21 @@ function sessionChanged(){
   ui.lastToggle=null;
 }
 
+// The list always reaches a few weeks past the latest one in the log.
+function weeksOffered(){
+  var used = [state.week].concat(Object.keys(state.books).map(function(k){ return k.split(":")[0]; }),
+    state.history.map(function(h){ return h.week; }));
+  return used.reduce(function(top, w){ return Math.max(top, Number(w)); }, 1) + 4;
+}
 function renderHeader(){
   var w=document.getElementById("weekSel"), s=document.getElementById("sessSel");
-  if(!w.options.length){
-    for(var i=1;i<=WEEKS;i++) w.appendChild(new Option("Week "+i, String(i)));
-  }
+  var weeks = weeksOffered();
+  while(w.options.length > weeks) w.remove(w.options.length-1);
+  while(w.options.length < weeks) w.appendChild(new Option("Week "+(w.options.length+1), String(w.options.length+1)));
   // Also list a session outside this week's plan while it holds a workout.
-  var planned = sessionsIn(state.week);
   var list = SESSIONS.filter(function(x){
     var k = state.week+":"+x.id;
-    return planned.includes(x) || x.id===state.sessionId || hasUnsavedWork(state.books[k], k);
+    return PLANNED.includes(x) || x.id===state.sessionId || hasUnsavedWork(state.books[k], k);
   });
   var ids = list.map(function(x){ return x.id; }).join();
   if(s.dataset.ids !== ids){
@@ -1296,7 +1303,7 @@ function renderWorkout(){
 
   var anyBw = b.exercises.some(function(ex){ var d = defOf(ex); return d && d.load==="bw"; });
   h += '<p class="hint">Log weight in kg.'+(anyBw?' Bodyweight sets can leave it blank.':'')+' Tap a set number for <b>W</b> warm-up or <b>D</b> drop set.</p>';
-  if(planOf(b)===PLAN && DATA.W[state.week-1]) h += '<p class="hint" id="weekNote">'+esc(DATA.W[state.week-1])+'</p>';
+  if(planOf(b)===PLAN) h += '<p class="hint" id="weekNote">'+esc(DATA.W[Number(state.week)===1 ? 0 : 1])+'</p>';
   if(sess.id==="mon"||sess.id==="fri") h += '<p class="hint">Optional warm-up · 1–2 easy pull-up singles, outside working sets.</p>';
 
   b.exercises.forEach(function(ex){
@@ -1478,7 +1485,7 @@ function renderSummary(){
   var b = book(false), t = totals(b), sess = sessionById(state.sessionId), dk = workoutDate(b, t), m = state.mealsByDate[dk] || {};
   var mealsDone = MEALS.filter(function(x){ return mealOf(m,x.id).eaten; }).length;
   var avg = t.rests.length ? t.rests.reduce(function(a,c){return a+c;},0)/t.rests.length : null;
-  var wk = weekSessionsSaved(state.week, b), wkPlanned = planOf(b)===PLAN ? sessionsIn(state.week).length : 6;
+  var wk = weekSessionsSaved(state.week, b), wkPlanned = planOf(b)===PLAN ? PLANNED.length : 6;
   var text = logText(b, m, { date:dk });
 
   var h = '<p class="hint">Week '+esc(state.week)+' · '+esc(sess.label)+' · '+esc(fmtDate(dk))+'</p>';
@@ -1780,7 +1787,7 @@ function resetSession(){
   if(sess.exercises.length) state.books[bkey()] = buildBook(sess);
   else {
     delete state.books[bkey()];
-    state.sessionId = sessionsIn(state.week)[0].id;
+    state.sessionId = PLANNED[0].id;
   }
 }
 function useSession(key){
@@ -1812,29 +1819,34 @@ function bookFromHistory(h){
 function nextSession(today){
   if(!state.history.length) return null;
   var done = state.history.filter(function(h){ return planOf(h) === PLAN; }).sort(compareHistoryChron);
-  var order = [];
-  for(var w = 1; w <= WEEKS; w++) sessionsIn(w).forEach(function(s){ order.push({ week:String(w), sessionId:s.id }); });
-  var last = done.pop();
-  if(!last) return order[0];
-  done.push(last);
-  function keyOf(x){ return x.week+":"+x.sessionId; }
-  var i = order.findIndex(function(x){ return keyOf(x) === last.bookKey; });
+  var last = done[done.length-1];
+  if(!last) return { week:"1", sessionId:PLANNED[0].id };
   function doneRecently(key){
     return done.some(function(h){ return h.bookKey === key && Math.abs(daysBetween(h.dateKey, today)) < CYCLE_GAP_DAYS; });
   }
-  for(var n = 0; n < order.length; n++){
-    i = (i + 1) % order.length;
-    if(!doneRecently(keyOf(order[i]))) break;
-  }
-  return order[i];
+  var week = Number(last.week), i = PLANNED.findIndex(function(s){ return s.id === last.sessionId; });
+  do {
+    i++;
+    if(i === PLANNED.length){ i = 0; week++; }
+  } while(doneRecently(week+":"+PLANNED[i].id));
+  return { week:String(week), sessionId:PLANNED[i].id };
+}
+// History already holds a saved workout, so its session page is dropped after a
+// few weeks. Otherwise the log would fill the phone's storage twice as fast.
+function dropOldBooks(today){
+  Object.keys(state.books).forEach(function(k){
+    var b = state.books[k], h = linkedEntryFor(b, k);
+    if(h && k !== bkey() && daysBetween(h.dateKey, today) >= CYCLE_GAP_DAYS && !hasUnsavedWork(b, k)) delete state.books[k];
+  });
 }
 
-// A new day opens on the next session. Week 8 leads back to week 1. Unsaved
-// work always stays on screen.
+// A new day opens on the next session, and Arms Day 2 leads to the next week.
+// Unsaved work always stays on screen.
 function advanceToNext(){
   var today = dateKey();
   if(state.openedDay === today) return false;
   state.openedDay = today;
+  dropOldBooks(today);
   var current = state.books[bkey()];
   if(current && hasUnsavedWork(current, bkey())) return false;
   var next = nextSession(today);
@@ -2443,8 +2455,7 @@ document.getElementById("importFile").addEventListener("change",function(ev){
 
 document.getElementById("weekSel").addEventListener("change", function(e){
   state.week = e.target.value;
-  var sessions = sessionsIn(state.week);
-  if(!sessions.some(function(x){ return x.id===state.sessionId; })) state.sessionId = sessions[0].id;
+  if(!PLANNED.some(function(x){ return x.id===state.sessionId; })) state.sessionId = PLANNED[0].id;
   sessionChanged();
   render();
 });
