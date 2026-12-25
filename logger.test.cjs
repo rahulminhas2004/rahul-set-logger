@@ -30,8 +30,8 @@ after(async () => { await browser?.close(); server?.closeAllConnections(); serve
 const read = p => p.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
 const tab = (p, name) => p.click('[data-tab="'+name+'"]');
 const row = (p, n=0) => p.locator(".set").nth(n);
-// The first hack squat set on Lower Day 1, after that week's arm sets.
-const HACK = 4, HACK_WEEK_2 = 6;
+// The first hack squat set on Lower Day 1, after the arm sets.
+const HACK = 8;
 async function log(p, reps="8", weight="50", n=0) {
   const r = row(p,n);
   await r.locator('[data-f="reps"]').fill(reps);
@@ -164,7 +164,7 @@ check("editing a checked row to an invalid value blocks a history overwrite", as
   assert.equal(history[0].totals.volume,500);
 });
 check("deleting logged sets asks first and updates rest and volume",async p=>{
-  await log(p,"4","40",1);
+  await log(p,"4","40",3);
   const remove=p.locator('[data-act="rmset"]').first();
   p.once("dialog", dialog=>dialog.dismiss());
   await remove.click();
@@ -660,7 +660,7 @@ check("quick-fill weight chip populates remaining sets and History Progress show
   await p.clock.setFixedTime(new Date("2026-07-08T10:00:00Z"));
   await tab(p, "workout");
   await p.selectOption("#weekSel", "2");
-  await log(p, "10", "75", HACK_WEEK_2);
+  await log(p, "10", "75", HACK);
   await p.click("#finishBtn");
   await p.click("#saveHist");
 
@@ -714,10 +714,10 @@ check("double progression cue, Copy last, and live PR badge trigger accurately",
   assert.match(await p.locator(".prog-cue").first().innerText(), /progress to 72\.5 kg/i);
 
   await p.locator('[data-act="copylast"]').first().click();
-  assert.equal(await row(p, HACK_WEEK_2).locator('[data-f="weight"]').inputValue(), "70");
+  assert.equal(await row(p, HACK).locator('[data-f="weight"]').inputValue(), "70");
 
   // Log a higher e1RM set (10 x 80 kg) to trigger live PR badge & Summary PR banner
-  await log(p, "10", "80", HACK_WEEK_2);
+  await log(p, "10", "80", HACK);
   assert.match(await p.locator(".pr-pill").first().innerText(), /PR/);
   await tab(p, "summary");
   assert.match(await p.locator(".banner.gold").innerText(), /1 new personal record/i);
@@ -766,7 +766,7 @@ check("bodyweight tracking, Progress analytics (heatmap, muscles, SVG charts) an
   await tab(p, "workout");
   await p.selectOption("#weekSel", "2");
   await p.selectOption("#sessSel", "tue");
-  await log(p, "10", "75", HACK_WEEK_2);
+  await log(p, "10", "75", HACK);
   await p.click("#finishBtn");
   await p.click("#saveHist");
 
@@ -802,12 +802,12 @@ async function sets(p, list, from=0) {
 check("assisted reps never beat strict ones, and weighted sets do", async p => {
   await at(p, "2026-06-01T10:00:00Z");
   await pick(p, 1, "mon");
-  await sets(p, [["5","BW"],["5","BW"],["5","BW"]]);
+  await sets(p, [["5","BW"],["5","BW"],["5","BW"],["5","BW"]]);
   await finish(p);
 
   await at(p, "2026-06-08T10:00:00Z");
   await pick(p, 2, "mon");
-  await sets(p, [["8","BW-20"],["8","BW-20"],["8","BW-20"]]);
+  await sets(p, [["8","BW-20"],["8","BW-20"],["8","BW-20"],["8","BW-20"]]);
   assert.equal(await p.locator(".pr-pill").count(), 0);
   await finish(p);
 
@@ -826,7 +826,7 @@ check("assisted machine numbers count as help, so less help is progress", async 
     await p.locator('[data-act="doswap"]', { hasText: "Assisted pull-up machine" }).click();
   };
   await swap();
-  await sets(p, [["5","30"],["5","30"],["5","30"]]);
+  await sets(p, [["5","30"],["5","30"],["5","30"],["5","30"]]);
   assert.equal(await p.innerText("#volV"), "0 kg");
   await finish(p);
   assert.match(await p.innerText(".hitem"), /BW-30×5/);
@@ -859,7 +859,7 @@ check("a mid-exercise swap keeps ticked sets under the exercise they were done o
   };
   await swap("Hack squat", "45-degree leg press");
   assert.deepEqual((await names(p)).slice(2, 4), ["Hack squat", "45-degree leg press"]);
-  assert.equal(await p.innerText("#setsV"), "1 / 17");
+  assert.equal(await p.innerText("#setsV"), "1 / 21");
   assert.equal(await row(p, HACK+1).locator('[data-f="weight"]').inputValue(), "", "a new machine needs its own weight");
   await log(p, "10", "50/side", HACK+1);
   await finish(p);
@@ -883,12 +883,12 @@ check("a mid-exercise swap keeps ticked sets under the exercise they were done o
 
 check("weight shortcuts never change a ticked set", async p => {
   await pick(p, 1, "mon");
-  await sets(p, [["5","BW"],["5","BW"]]);
+  await sets(p, [["5","BW"],["5","BW"],["5","BW"]]);
   await exercise(p, "pull-up").getByRole("button", { name: "+5", exact: true }).click();
   assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "BW");
-  assert.equal(await row(p, 2).locator('[data-f="weight"]').inputValue(), "+5");
-  await row(p, 2).locator('[data-f="reps"]').fill("4");
-  await row(p, 2).locator(".chk").click();
+  assert.equal(await row(p, 3).locator('[data-f="weight"]').inputValue(), "+5");
+  await row(p, 3).locator('[data-f="reps"]').fill("4");
+  await row(p, 3).locator(".chk").click();
   assert.equal(await exercise(p, "pull-up").getByRole("button", { name: "+5", exact: true }).count(), 0);
 });
 
@@ -1134,16 +1134,15 @@ const plan = p => p.evaluate(() => {
   return Array.from({length:8}, (_, w) => {
     const t = {days:DATA.S.filter(s => s.exercises.some(d => n(d, w) > 0)).map(s => s.id)};
     DATA.S.forEach(s => s.exercises.forEach(d => {
-      const direct = d.name === "Bodyweight chin-up" ? ["Back", "Biceps"] : [d.muscles[0]];
-      direct.forEach(m => { t[m] = (t[m]||0) + n(d, w); });
+      t[d.muscles[0]] = (t[d.muscles[0]]||0) + n(d, w);
     }));
     return t;
   });
 });
-check("arms build from 14 to 28 sets a week, then ease off, while the rest holds steady", async p => {
+check("arms get 28 sets a week from week 1, then ease off, using only the original exercises", async p => {
   const weeks = await plan(p);
-  assert.deepEqual(weeks.map(w => w.Biceps), [14, 21, 28, 28, 11, 11, 11, 11]);
-  assert.deepEqual(weeks.map(w => w.Triceps), [14, 21, 28, 28, 10, 10, 10, 10]);
+  assert.deepEqual(weeks.map(w => w.Biceps), [28, 28, 28, 28, 10, 10, 10, 10]);
+  assert.deepEqual(weeks.map(w => w.Triceps), [28, 28, 28, 28, 10, 10, 10, 10]);
   for (const w of weeks) {
     assert.deepEqual([w.Back, w.Chest, w.Shoulders], [20, 13, 12]);
     assert.deepEqual([w.Quads, w.Hamstrings, w.Glutes, w.Calves, w.Abs], [10, 8, 2, 6, 10]);
@@ -1151,10 +1150,14 @@ check("arms build from 14 to 28 sets a week, then ease off, while the rest holds
   assert.deepEqual(weeks[3].days, ["mon", "tue", "wed", "arm1", "fri", "thu", "arm2"]);
   assert.deepEqual(weeks[4].days, ["mon", "tue", "wed", "fri", "thu"]);
 
-  for (const [week, count] of [[1, 2], [2, 3], [3, 4], [5, 2]]) {
+  const arms = await p.evaluate(() => [...new Set(DATA.S.flatMap(s => s.exercises)
+    .filter(d => ["Biceps", "Triceps"].includes(d.muscles[0])).map(d => d.name))].sort());
+  assert.deepEqual(arms, ["Incline dumbbell curl", "Machine preacher curl", "Overhead rope extension", "Rope hammer curl", "Rope triceps pressdown"]);
+
+  for (const [week, count] of [[1, 4], [4, 4], [5, 2]]) {
     await pick(p, week, "mon");
-    assert.equal(await exercise(p, "Machine preacher curl").locator(".set").count(), count);
-    assert.match(await exercise(p, "Machine preacher curl").locator(".target").innerText(), new RegExp("^"+count+"×"));
+    assert.equal(await exercise(p, "Incline dumbbell curl").locator(".set").count(), count);
+    assert.match(await exercise(p, "Incline dumbbell curl").locator(".target").innerText(), new RegExp("^"+count+"×"));
   }
   assert.match(await p.innerText("#weekNote"), /two full rest days/);
 });
@@ -1214,7 +1217,7 @@ check("the new program starts at week 1 and keeps old workouts", async p => {
 
   // The same session is new again, with the old numbers shown for reference.
   await pick(p, 1, "tue");
-  assert.match(await p.innerText("#setsV"), /^0 \/ 17/);
+  assert.match(await p.innerText("#setsV"), /^0 \/ 21/);
   assert.match(await exercise(p, "Hack squat").locator(".note.hist").innerText(), /70 kg×10/);
   await log(p, "10", "75", HACK);
   await finish(p);
