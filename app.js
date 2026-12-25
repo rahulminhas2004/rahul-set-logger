@@ -1591,7 +1591,7 @@ function renderProgressView(){
       var cls = val >= 10 && val <= 20 ? "opt" : (val > 20 ? "high" : "");
       h += '<div class="mbar-row"><div class="mbar-head"><span>'+esc(m)+'</span><span>'+val+(val===1?' set':' sets')+'</span></div><div class="mbar-track"><i class="'+cls+'" style="width:'+pct+'%"></i></div></div>';
     });
-    h += '<p class="foot-note">Primary muscles receive 1 set credit; secondary synergistic muscles receive 0.5. Green = 10–20 optimal weekly sets.'+(state.week<=4?' Biceps and triceps go past 20 on purpose in Weeks 1–4.':'')+'</p>';
+    h += '<p class="foot-note">Primary muscles receive 1 set credit; secondary synergistic muscles receive 0.5. Green = 10–20 optimal weekly sets.'+' Biceps, triceps and back go past 20 on purpose in this program.</p>';
   }
   h += '</div>';
 

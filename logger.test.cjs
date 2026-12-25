@@ -915,7 +915,7 @@ check("a warm-up weight is not offered for working sets", async p => {
 
 check("a second run of the program has its own week totals and earlier runs count as history", async p => {
   const press = (reps, kg) => log(p, reps, kg, 3);
-  for (const [day, week, session, kg] of [["01", 1, "mon", "20"], ["20", 8, "mon", "30"], ["25", 8, "thu", "40"]]) {
+  for (const [day, week, session, kg] of [["01", 1, "mon", "20"], ["20", 8, "mon", "30"], ["25", 8, "arm2", "40"]]) {
     await at(p, (week === 1 ? "2026-06-" : "2026-07-")+day+"T10:00:00Z");
     await pick(p, week, session);
     await press("10", kg);
@@ -1140,50 +1140,36 @@ const plan = p => p.evaluate(() => {
     return t;
   });
 });
-check("arms get 28 sets a week from week 1, then ease off, using only the original exercises", async p => {
+check("arms get 28 sets and back 24 in every week, using only the original exercises", async p => {
   const weeks = await plan(p);
-  assert.deepEqual(weeks.map(w => w.Biceps), [28, 28, 28, 28, 10, 10, 10, 10]);
-  assert.deepEqual(weeks.map(w => w.Triceps), [28, 28, 28, 28, 10, 10, 10, 10]);
   for (const w of weeks) {
-    assert.deepEqual([w.Back, w.Chest, w.Shoulders], [20, 13, 12]);
+    assert.deepEqual([w.Biceps, w.Triceps, w.Back], [28, 28, 24]);
+    assert.deepEqual([w.Chest, w.Shoulders], [13, 12]);
+    assert.deepEqual(w.days, ["mon", "tue", "wed", "arm1", "fri", "thu", "arm2"]);
     assert.deepEqual([w.Quads, w.Hamstrings, w.Glutes, w.Calves, w.Abs], [10, 8, 2, 6, 10]);
   }
-  assert.deepEqual(weeks[3].days, ["mon", "tue", "wed", "arm1", "fri", "thu", "arm2"]);
-  assert.deepEqual(weeks[4].days, ["mon", "tue", "wed", "fri", "thu"]);
-
   const arms = await p.evaluate(() => [...new Set(DATA.S.flatMap(s => s.exercises)
     .filter(d => ["Biceps", "Triceps"].includes(d.muscles[0])).map(d => d.name))].sort());
   assert.deepEqual(arms, ["Incline dumbbell curl", "Machine preacher curl", "Overhead rope extension", "Rope hammer curl", "Rope triceps pressdown"]);
 
-  for (const [week, count] of [[1, 4], [4, 4], [5, 2]]) {
+  for (const [week, count] of [[1, 4], [8, 4]]) {
     await pick(p, week, "mon");
     assert.equal(await exercise(p, "Incline dumbbell curl").locator(".set").count(), count);
     assert.match(await exercise(p, "Incline dumbbell curl").locator(".target").innerText(), new RegExp("^"+count+"×"));
   }
-  assert.match(await p.innerText("#weekNote"), /two full rest days/);
+  assert.match(await p.innerText("#weekNote"), /Week 8 of 8/);
 });
 
-check("arms-only days disappear after week 4 and the order skips them", async p => {
+check("arms-only days run in every week and lead into the next one", async p => {
   await at(p, "2026-06-01T10:00:00Z");
-  await pick(p, 4, "arm2");
-  await p.selectOption("#weekSel", "5");
-  assert.equal(await p.inputValue("#sessSel"), "mon");
-  assert.equal(await p.locator("#sessSel option").count(), 5);
-  await pick(p, 4, "arm2");
-  await log(p, "8", "30", 0);
+  await pick(p, 5, "arm2");
+  await log(p, "10", "20", 0);
   await finish(p);
+  await tab(p, "summary");
+  assert.match(await p.innerText("#app"), /Week 5 sessions saved\s*1 of 7/);
   await at(p, "2026-06-02T10:00:00Z");
   await p.reload();
-  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "5mon");
-  await pick(p, 5, "wed");
-  await log(p, "5", "BW", 0);
-  await finish(p);
-  await at(p, "2026-06-03T10:00:00Z");
-  await p.reload();
-  assert.equal(await p.inputValue("#sessSel"), "fri");
-  await log(p, "8", "BW", 0);
-  await tab(p, "summary");
-  assert.match(await p.innerText("#app"), /Week 5 sessions saved\s*1 of 5/);
+  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "6mon");
 });
 
 // A log from the six-day program, as the app stored it.
