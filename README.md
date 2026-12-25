@@ -1,10 +1,10 @@
 # Rahul's Workout Set Logger
 
-A fast, offline-first mobile workout, bodyweight, and meal log for an eight-week Upper/Lower program that opens with a four-week arm block. [Open the app](https://rahul-set-logger.netlify.app).
+A fast, offline-first mobile workout, bodyweight, and meal log for an eight-week Upper/Lower program focused on arms and back. [Open the app](https://rahul-set-logger.netlify.app).
 
 ## Features
 
-- **Program:** Weeks 1–4 train biceps and triceps daily, at 28 sets a week each from Week 1, over seven days: Upper 1, Lower 1, Upper 2, Arms 1, Upper 3, Lower 2, Arms 2. Weeks 5–8 drop the arms-only days and ease arms to 10 sets. Back stays at 20 sets a week.
+- **Program:** Every week trains biceps and triceps daily, at 28 sets a week each, and back at 24, over seven days: Upper 1, Lower 1, Upper 2, Arms 1, Upper 3, Lower 2, Arms 2.
 - **Smart gym logging:** Sessions follow their order, not the weekday. Each new day opens on the one after your last saved session (week 8 leads back to week 1, and a new program starts again at week 1 with old workouts kept in History). A workout with unsaved sets stays on screen until you save or clear it. Tap any set number (`1`, `2`, `3`) to mark **Warm-up (`W`)** or **Drop (`D`)** sets (warm-ups are excluded from working-set volume and counts). Optional **RIR (0–4)** effort column in Settings.
 - **Live PRs & double-progression cues:** Marks the best set of an exercise as a `🏆 PR` when it beats everything logged on earlier dates, including earlier runs of the program. Suggests more load only after every planned set reaches the top of its rep range at one weight. **Copy weights** and **Fill** only touch sets that are not ticked.
 - **Machine taken? 1-tap Swap:** Every exercise includes planned backup swaps (`⇄ Swap`) that keep the slot's sets and rest targets. Ticked sets stay under the exercise they were done on, and only the remaining sets move.
