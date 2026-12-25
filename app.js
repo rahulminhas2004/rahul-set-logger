@@ -1492,6 +1492,8 @@ function renderSummary(){
   var text = logText(b, m, { date:dk });
 
   var h = '<p class="hint">Week '+esc(state.week)+' · '+esc(sess.label)+' · '+esc(fmtDate(dk))+'</p>';
+  var existing = linkedHistoryEntry(b), saved = existing && !hasUnsavedWork(b, bkey());
+  if(saved) h += '<div class="banner '+(storageIssue?'danger':'info')+'" id="savedStatus" role="status">'+(storageIssue ? 'Not saved on this device. Export a backup in History before leaving.' : '<b>'+esc(ui.status || "Saved in History")+'.</b> To change it, edit the sets in Workout and tap Finish again.')+'</div>';
   if(t.prs > 0){
     h += '<div class="banner gold">🏆 <b>'+t.prs+' new personal record'+(t.prs===1?'':'s')+'</b> set in this session!</div>';
   }
@@ -1526,10 +1528,9 @@ function renderSummary(){
   if(!any) h += '<div class="empty" style="padding:12px">No sets ticked yet.</div>';
   h += '</div>';
 
-  var existing = linkedHistoryEntry(b);
   var blocked = !t.done || t.invalid;
-  h += '<button class="btn primary block" id="saveHist"'+(blocked?' disabled':'')+'>'+(existing?'Update saved session in History':'Save session to History')+'</button>';
-  h += '<div class="card"><h2>Workout and meals log</h2><pre class="log" id="logPre">'+esc(text)+'</pre><button class="btn block" id="copyLog"'+(t.invalid?' disabled':'')+'>Copy workout &amp; meals log</button><div class="status" id="copyStatus">'+esc(ui.status)+'</div><p class="foot-note">Paste the log into Grok Bot chat so your coach can record and review your sets and meals.</p></div>';
+  if(!saved) h += '<button class="btn primary block" id="saveHist"'+(blocked?' disabled':'')+'>'+(existing?'Update saved session in History':'Save session to History')+'</button>';
+  h += '<div class="card"><h2>Workout and meals log</h2><pre class="log" id="logPre">'+esc(text)+'</pre><button class="btn block" id="copyLog"'+(t.invalid?' disabled':'')+'>Copy workout &amp; meals log</button><div class="status" id="copyStatus"></div><p class="foot-note">Paste the log into Grok Bot chat so your coach can record and review your sets and meals.</p></div>';
   app.innerHTML = h;
 }
 
@@ -1781,6 +1782,64 @@ function storeBodyweight(text){
   }
   if(!state.bodyweightByDate) state.bodyweightByDate = {};
   state.bodyweightByDate[ui.mealDate || dateKey()] = kg;
+  return true;
+}
+
+// Puts this session in History, or updates the entry it was saved as.
+function saveToHistory(){
+  var bk = book(true), t = totals(bk), dk = workoutDate(bk, t), mm = state.mealsByDate[dk] || {};
+  if(!t.done || t.invalid || !Number.isFinite(t.volume)) return false;
+  var exs = bk.exercises.map(function(e){
+    var d = defOf(e);
+    return {
+      name:e.name,
+      defId:e.defId||null,
+      defName:e.defName||null,
+      custom:!!e.custom,
+      swappedFrom:e.swappedFrom||null,
+      def:d ? snapDef(d) : null,
+      sets:e.sets.map(function(s){
+        return { reps:s.reps, weight:s.weight, done:s.done, doneAt:s.doneAt, restBefore:s.restBefore, restStartAt:s.restStartAt||null, kind:s.kind||"working", rir:s.rir||"" };
+      })
+    };
+  });
+  var mealsCopy = {};
+  MEALS.forEach(function(x){ var s = mealOf(mm, x.id); mealsCopy[x.id] = { eaten:s.eaten, note:s.note||"" }; });
+  finishBook(bk);
+  var es = elapsedSec(bk, t);
+  var entry = {
+    id:uid("h"),
+    savedAt:Date.now(),
+    finishedAt:bk.finishedAt,
+    dateKey:dk,
+    plan:planOf(bk),
+    week:state.week,
+    sessionId:state.sessionId,
+    bookKey:bkey(),
+    exercises:exs,
+    meals:mealsCopy,
+    totals:{
+      done:t.done,
+      planned:t.planned,
+      volume:t.volume,
+      bwSets:t.bwSets,
+      elapsedSec: es===null ? null : Math.round(es),
+      avgRest: t.rests.length ? Math.round(t.rests.reduce(function(a,c){return a+c;},0)/t.rests.length) : null
+    }
+  };
+  var existing = linkedHistoryEntry(bk);
+  if(existing){
+    var idx = state.history.indexOf(existing);
+    entry.id = existing.id;
+    state.history[idx] = entry;
+    bk.savedHistoryId = existing.id;
+    ui.status = "Updated in History";
+  } else {
+    state.history.push(entry);
+    bk.savedHistoryId = entry.id;
+    ui.status = "Saved to History";
+  }
+  if(!save()) ui.status = "Session is in memory only. Export a backup before leaving.";
   return true;
 }
 
@@ -2211,62 +2270,10 @@ app.addEventListener("click", function(ev){
   }
 
   if(btn.id === "saveHist"){
-    var bk = book(true), t = totals(bk), dk = workoutDate(bk, t), mm = state.mealsByDate[dk] || {};
-    if(!t.done || t.invalid || !Number.isFinite(t.volume)) return;
-    var exs = bk.exercises.map(function(e){
-      var d = defOf(e);
-      return {
-        name:e.name,
-        defId:e.defId||null,
-        defName:e.defName||null,
-        custom:!!e.custom,
-        swappedFrom:e.swappedFrom||null,
-        def:d ? snapDef(d) : null,
-        sets:e.sets.map(function(s){
-          return { reps:s.reps, weight:s.weight, done:s.done, doneAt:s.doneAt, restBefore:s.restBefore, restStartAt:s.restStartAt||null, kind:s.kind||"working", rir:s.rir||"" };
-        })
-      };
-    });
-    var mealsCopy = {};
-    MEALS.forEach(function(x){ var s = mealOf(mm, x.id); mealsCopy[x.id] = { eaten:s.eaten, note:s.note||"" }; });
-    finishBook(bk);
-    var es = elapsedSec(bk, t);
-    var entry = {
-      id:uid("h"),
-      savedAt:Date.now(),
-      finishedAt:bk.finishedAt,
-      dateKey:dk,
-      plan:planOf(bk),
-      week:state.week,
-      sessionId:state.sessionId,
-      bookKey:bkey(),
-      exercises:exs,
-      meals:mealsCopy,
-      totals:{
-        done:t.done,
-        planned:t.planned,
-        volume:t.volume,
-        bwSets:t.bwSets,
-        elapsedSec: es===null ? null : Math.round(es),
-        avgRest: t.rests.length ? Math.round(t.rests.reduce(function(a,c){return a+c;},0)/t.rests.length) : null
-      }
-    };
-    var existing = linkedHistoryEntry(bk);
-    if(existing){
-      var idx = state.history.indexOf(existing);
-      entry.id = existing.id;
-      state.history[idx] = entry;
-      bk.savedHistoryId = existing.id;
-      ui.status = "Updated in History";
-    } else {
-      state.history.push(entry);
-      bk.savedHistoryId = entry.id;
-      ui.status = "Saved to History";
-    }
+    if(!saveToHistory()) return;
     state.tab = "history";
     ui.histView = "sessions";
-    if(!save()) ui.status = "Session is in memory only. Export a backup before leaving.";
-    render(false);
+    render();
     ui.status = "";
     window.scrollTo(0, 0);
     return;
@@ -2484,16 +2491,15 @@ document.getElementById("sessSel").addEventListener("change", function(e){
 document.getElementById("finishBtn").addEventListener("click", function(){
   if(state.tab === "summary"){
     state.tab = "workout";
+    ui.status = "";
   } else {
-    var b = book(false), t = totals(b);
-    if(t.done > 0 && !t.invalid && !b.finishedAt){
-      b = book(true);
-      finishBook(b);
-    }
+    ui.status = "";
+    var b = book(false);
+    if(totals(b).done && (!b.finishedAt || hasUnsavedWork(b, bkey()))) saveToHistory();
     state.tab = "summary";
   }
-  ui.status = "";
   render();
+  ui.status = "";
   window.scrollTo(0, 0);
 });
 document.getElementById("tabs").addEventListener("click", function(e){

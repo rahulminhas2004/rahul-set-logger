@@ -70,9 +70,12 @@ check("kg, decimal commas, corrections, reload and repeated saves", async p => {
   await row(p).locator('[data-f="reps"]').fill("10");
   await p.reload();
   assert.equal(await p.innerText("#volV"), "125 kg");
+  await tab(p,"summary");
+  await p.click("#saveHist");
   for (let i=0; i<2; i++) {
-    await tab(p,"summary");
-    await p.click("#saveHist");
+    await tab(p,"workout");
+    await p.click("#finishBtn");
+    assert.equal(await p.locator("#saveHist").count(),0);
   }
   assert.equal((await read(p)).history.length,1);
   assert.equal((await read(p)).history[0].totals.volume,125);
@@ -145,7 +148,7 @@ check("a damaged device record is never overwritten with a blank workout", async
 check("editing a checked row to an invalid value blocks a history overwrite", async p => {
   await log(p);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
   const original = (await read(p)).history;
   await tab(p,"workout");
   await row(p).locator('[data-f="reps"]').fill("");
@@ -197,7 +200,7 @@ check("device export, clear, cancel, restore and reload retain custom sets and h
   await p.click("#addExBtn");
   await log(p,"10","12.5",-1);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
   const original=await read(p);
   const download=p.waitForEvent("download");
   await p.click("#exportBtn");
@@ -348,7 +351,7 @@ check("forgetting Finish overnight, pre-filling early, and next-day reticks keep
 check("clearing and redoing a session on the same day keeps the earlier saved History entry", async p => {
   await log(p, "10", "60", 0);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
   assert.equal((await read(p)).history.length, 1);
 
   await tab(p, "workout");
@@ -356,8 +359,7 @@ check("clearing and redoing a session on the same day keeps the earlier saved Hi
   await p.click("#clearYes");
   await log(p, "8", "80", 0);
   await p.click("#finishBtn");
-  assert.equal(await p.innerText("#saveHist"), "Save session to History");
-  await p.click("#saveHist");
+  assert.match(await p.innerText("#savedStatus"), /^Saved to History/);
   const hist = (await read(p)).history;
   assert.equal(hist.length, 2);
   assert.deepEqual(hist.map(h => h.totals.volume).sort((a,b) => a - b), [600, 640]);
@@ -370,7 +372,7 @@ check("meals ticked after saving update History and rest-day meals stay viewable
   await tab(p, "workout");
   await log(p, "10", "50", 0);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
   assert.match(await p.innerText(".hitem .meta"), /meals 1\/4/);
 
   // Tick dinner at 8 pm after workout was saved
@@ -400,7 +402,7 @@ check("Last note excludes the current saved session and sorts chronologically in
   await p.clock.setFixedTime(new Date("2026-04-01T10:00:00Z"));
   await log(p, "10", "60", 0);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
 
   // Staying on Week 1 Tue should NOT show Week 1 Tue as its own Last note
   await tab(p, "workout");
@@ -411,7 +413,7 @@ check("Last note excludes the current saved session and sorts chronologically in
   await p.selectOption("#weekSel", "2");
   await log(p, "10", "70", 0);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
 
   // Edit Week 1 Tue on April 9 (newest savedAt, older dateKey)
   await p.clock.setFixedTime(new Date("2026-04-09T10:00:00Z"));
@@ -530,7 +532,7 @@ check("unticked filled-in sets show a warning in Summary", async p => {
 check("History entries can be deleted with confirmation and Copy button stays single-line", async p => {
   await log(p, "10", "50", 0);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
   const copyBox = await p.locator('[data-act="hcopy"]').first().boundingBox();
   assert.ok(copyBox.height <= 44, "Copy button wrapped vertically: " + copyBox.height);
 
@@ -562,7 +564,7 @@ check("unticking and reticking the only set of a saved session next day does not
   await p.clock.setFixedTime(new Date("2026-06-01T10:00:00Z"));
   await log(p, "10", "50", 0);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
   const origId = (await read(p)).history[0].id;
   const origDate = (await read(p)).history[0].dateKey;
 
@@ -573,8 +575,7 @@ check("unticking and reticking the only set of a saved session next day does not
   await row(p, 0).locator(".chk").click();
   await p.waitForTimeout(320);
   await row(p, 0).locator(".chk").click();
-  await tab(p, "summary");
-  await p.click("#saveHist");
+  await p.click("#finishBtn");
   const hist = (await read(p)).history;
   assert.equal(hist.length, 1);
   assert.equal(hist[0].id, origId);
@@ -654,14 +655,14 @@ check("quick-fill weight chip populates remaining sets and History Progress show
   assert.equal(await row(p, 1).locator('[data-f="weight"]').inputValue(), "70");
   assert.equal(await row(p, 2).locator('[data-f="weight"]').inputValue(), "70");
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
 
   await p.clock.setFixedTime(new Date("2026-07-08T10:00:00Z"));
   await tab(p, "workout");
   await p.selectOption("#weekSel", "2");
   await log(p, "10", "75", 0);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
 
   await p.locator('[data-act="hview"][data-v="progress"]').click();
   const progText = await p.innerText("#app");
@@ -704,7 +705,7 @@ check("double progression cue, Copy last, and live PR badge trigger accurately",
   await log(p, "12", "70", 1);
   await log(p, "12", "70", 2);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
 
   // Week 2 should suggest progressing to 72.5 kg and offer 1-tap Copy last
   await p.clock.setFixedTime(new Date("2026-08-08T10:00:00Z"));
@@ -755,7 +756,7 @@ check("bodyweight tracking, Progress analytics (heatmap, muscles, SVG charts) an
   await tab(p, "workout");
   await log(p, "10", "70", 0);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
 
   await p.clock.setFixedTime(new Date("2026-09-08T10:00:00Z"));
   await p.reload();
@@ -767,7 +768,7 @@ check("bodyweight tracking, Progress analytics (heatmap, muscles, SVG charts) an
   await p.selectOption("#sessSel", "tue");
   await log(p, "10", "75", 0);
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
 
   await p.locator('[data-act="hview"][data-v="progress"]').click();
   assert.equal(await p.locator(".heatmap .hcell").count(), 84);
@@ -787,7 +788,7 @@ const exercise = (p, name) => p.locator(".ex", { has: p.locator("h2", { hasText:
 const names = p => p.locator(".ex h2").allInnerTexts();
 async function finish(p) {
   await p.click("#finishBtn");
-  await p.click("#saveHist");
+  await tab(p, "history");
 }
 async function pick(p, week, session) {
   await tab(p, "workout");
@@ -1027,6 +1028,44 @@ check("finishing late does not add idle time", async p => {
   assert.equal(await p.innerText("#elapsedV"), "3:00");
 });
 
+check("Finish saves the workout by itself, and finishing again updates the same entry", async p => {
+  await at(p, "2026-06-02T10:00:00Z");
+  await p.click("#finishBtn");
+  assert.equal((await read(p)).history.length, 0, "an empty workout is not saved");
+  assert.equal(await p.isEnabled("#saveHist"), false);
+  await p.click("#finishBtn");
+
+  await log(p, "10", "70", 0);
+  await row(p, 1).locator('[data-f="reps"]').fill("9");
+  await row(p, 1).locator('[data-f="weight"]').fill("70");
+  await p.click("#finishBtn");
+  assert.match(await p.innerText("#savedStatus"), /^Saved to History/);
+  assert.match(await p.innerText(".banner.warn"), /1 filled-in set is not ticked/);
+  assert.match(await p.innerText("#app"), /Week 1 sessions saved\s*1 of 7/);
+  const first = (await read(p)).history;
+  assert.equal(first.length, 1);
+  assert.equal(first[0].totals.done, 1);
+
+  // Carrying on after an early tap on Finish.
+  await p.click("#finishBtn");
+  await row(p, 1).locator(".chk").click();
+  assert.equal((await read(p)).history[0].totals.done, 1);
+  await p.reload();
+  await p.click("#finishBtn");
+  assert.match(await p.innerText("#savedStatus"), /^Updated in History/);
+  const second = (await read(p)).history;
+  assert.equal(second.length, 1);
+  assert.equal(second[0].id, first[0].id);
+  assert.equal(second[0].totals.done, 2);
+
+  // A mistake in a ticked set never replaces the saved workout.
+  await p.click("#finishBtn");
+  await row(p, 1).locator('[data-f="reps"]').fill("");
+  await p.click("#finishBtn");
+  assert.equal(await p.isEnabled("#saveHist"), false);
+  assert.equal((await read(p)).history[0].totals.done, 2);
+});
+
 check("one tap logs every meal, keeps notes, and undo only clears what it ticked", async p => {
   await at(p, "2026-06-02T10:00:00Z");
   await log(p, "10", "70");
@@ -1166,22 +1205,25 @@ check("small phones show the whole title, and the activity grid fits", async p =
   assert.ok(cell.width < 30 && Math.abs(cell.width - cell.height) < 3);
 });
 
-check("arms get 28 sets and back 24 a week from week 1 on, with his own hammer curl and pushdown as the main ones", async p => {
+check("arms get 28 sets and back 24 a week from week 1 on, with the versions he does as the main ones", async p => {
   const w = await p.evaluate(() => DATA.S.flatMap(s => s.exercises)
     .reduce((t, d) => ({ ...t, [d.muscles[0]]:(t[d.muscles[0]]||0) + d.sets }), {}));
   assert.deepEqual(w, { Biceps:28, Triceps:28, Back:24, Chest:13, Shoulders:12, Quads:10, Hamstrings:8, Glutes:2, Calves:6, Abs:10 });
-  // His original plan, except that the two rope arm moves are swaps for the versions he does.
+  // His original plan, with the versions he does as main exercises and the original ones as their swaps.
   const trained = await p.evaluate(() => [...new Set(DATA.S.flatMap(s => s.exercises).filter(d => d.sets).map(d => d.name))].sort());
-  assert.deepEqual(trained, ["45-degree leg press", "Bodyweight chin-up", "Bodyweight dip", "Bodyweight dip (controlled)", "Bodyweight pull-up",
-    "Cable lateral raise (per side)", "Close neutral chest-supported row", "Dumbbell Romanian deadlift", "Dumbbell hammer curl", "Farmer carry", "Hack squat",
+  assert.deepEqual(trained, ["45-degree leg press", "Barbell Romanian deadlift", "Bodyweight chin-up", "Bodyweight dip", "Bodyweight dip (controlled)", "Bodyweight pull-up",
+    "Close neutral chest-supported row", "Dumbbell hammer curl", "Dumbbell lateral raise", "Farmer carry", "Hack squat",
     "Incline dumbbell curl", "Incline dumbbell press (20–30°)", "Kneeling cable crunch", "Machine chest press", "Machine hip thrust",
     "Machine preacher curl", "Overhead rope extension", "Pec deck", "Reverse crunch", "Reverse pec deck",
-    "Seated shoulder press", "Seated two-leg curl", "Single-arm cable pushdown", "Standing calf raise",
+    "Seated calf raise", "Seated shoulder press", "Seated two-leg curl", "Single-arm cable pushdown",
     "Supported reverse lunge (per leg) or light two-leg press", "Two-leg extension", "Wider chest-supported row"]);
 
   const swaps = await p.evaluate(() => Object.fromEntries(DATA.S.flatMap(s => s.exercises).filter(d => d.sets).map(d => [d.name, d.swaps[0]])));
   assert.equal(swaps["Dumbbell hammer curl"], "Rope hammer curl");
   assert.equal(swaps["Single-arm cable pushdown"], "Rope triceps pressdown");
+  assert.equal(swaps["Barbell Romanian deadlift"], "Dumbbell Romanian deadlift");
+  assert.equal(swaps["Seated calf raise"], "Standing calf raise");
+  assert.equal(swaps["Dumbbell lateral raise"], "Cable lateral raise (per side)");
 
   for (const week of [1, 2, 9, 30]) {
     await pick(p, week, "mon");
@@ -1208,12 +1250,12 @@ check("every session runs from big lifts to small ones, with arms at the end", a
     shown[day] = await names(p);
   }
   const lift = n => shown[n].map(x => x.replace(/ \(.*|Bodyweight | or light.*/g, ""));
-  assert.deepEqual(lift("mon"), ["pull-up", "Incline dumbbell press", "Close neutral chest-supported row", "dip", "Cable lateral raise", "Incline dumbbell curl", "Overhead rope extension"]);
-  assert.deepEqual(lift("tue"), ["Hack squat", "Supported reverse lunge", "Seated two-leg curl", "Two-leg extension", "Standing calf raise", "Dumbbell hammer curl", "Single-arm cable pushdown"]);
-  assert.deepEqual(lift("wed"), ["pull-up", "Machine chest press", "Wider chest-supported row", "Seated shoulder press", "Cable lateral raise", "Reverse pec deck", "Machine preacher curl", "Overhead rope extension"]);
+  assert.deepEqual(lift("mon"), ["pull-up", "Incline dumbbell press", "Close neutral chest-supported row", "dip", "Dumbbell lateral raise", "Incline dumbbell curl", "Overhead rope extension"]);
+  assert.deepEqual(lift("tue"), ["Hack squat", "Supported reverse lunge", "Seated two-leg curl", "Two-leg extension", "Seated calf raise", "Dumbbell hammer curl", "Single-arm cable pushdown"]);
+  assert.deepEqual(lift("wed"), ["pull-up", "Machine chest press", "Wider chest-supported row", "Seated shoulder press", "Dumbbell lateral raise", "Reverse pec deck", "Machine preacher curl", "Overhead rope extension"]);
   assert.deepEqual(lift("arm1"), ["Incline dumbbell curl", "Single-arm cable pushdown", "Kneeling cable crunch", "Reverse crunch"]);
-  assert.deepEqual(lift("fri"), ["chin-up", "dip", "Close neutral chest-supported row", "Pec deck", "Cable lateral raise", "Reverse pec deck", "Dumbbell hammer curl", "Overhead rope extension"]);
-  assert.deepEqual(lift("thu"), ["Dumbbell Romanian deadlift", "45-degree leg press", "Machine hip thrust", "Seated two-leg curl", "Standing calf raise", "Farmer carry", "Single-arm cable pushdown", "Incline dumbbell curl"]);
+  assert.deepEqual(lift("fri"), ["chin-up", "dip", "Close neutral chest-supported row", "Pec deck", "Dumbbell lateral raise", "Reverse pec deck", "Dumbbell hammer curl", "Overhead rope extension"]);
+  assert.deepEqual(lift("thu"), ["Barbell Romanian deadlift", "45-degree leg press", "Machine hip thrust", "Seated two-leg curl", "Seated calf raise", "Farmer carry", "Single-arm cable pushdown", "Incline dumbbell curl"]);
   assert.deepEqual(lift("arm2"), ["Machine preacher curl", "Single-arm cable pushdown", "Overhead rope extension", "Kneeling cable crunch"]);
 });
 
