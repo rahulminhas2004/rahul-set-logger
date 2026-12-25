@@ -1131,19 +1131,30 @@ check("small phones show the whole title, and the activity grid fits", async p =
   assert.ok(cell.width < 30 && Math.abs(cell.width - cell.height) < 3);
 });
 
-check("arms get 28 sets and back 24 a week from week 1 on, using only the original exercises", async p => {
+check("arms get 28 sets and back 24 a week from week 1 on, using only arm exercises he has logged before", async p => {
   const w = await p.evaluate(() => DATA.S.flatMap(s => s.exercises)
     .reduce((t, d) => ({ ...t, [d.muscles[0]]:(t[d.muscles[0]]||0) + d.sets }), {}));
   assert.deepEqual(w, { Biceps:28, Triceps:28, Back:24, Chest:13, Shoulders:12, Quads:10, Hamstrings:8, Glutes:2, Calves:6, Abs:10 });
   const arms = await p.evaluate(() => [...new Set(DATA.S.flatMap(s => s.exercises)
-    .filter(d => ["Biceps", "Triceps"].includes(d.muscles[0])).map(d => d.name))].sort());
-  assert.deepEqual(arms, ["Incline dumbbell curl", "Machine preacher curl", "Overhead rope extension", "Rope hammer curl", "Rope triceps pressdown"]);
+    .filter(d => d.sets && ["Biceps", "Triceps"].includes(d.muscles[0])).map(d => d.name))].sort());
+  assert.deepEqual(arms, ["Dumbbell hammer curl", "Incline dumbbell curl", "Machine preacher curl", "Overhead rope extension"]);
 
   for (const week of [1, 2, 9, 30]) {
     await pick(p, week, "mon");
     assert.equal(await exercise(p, "Incline dumbbell curl").locator(".set").count(), 4);
     assert.match(await p.innerText("#weekNote"), week === 1 ? /elbows can adjust/ : /to about failure/);
   }
+});
+
+check("quick taps at one spot on two different sets both count", async p => {
+  await sets(p, [["10", "50"]]);
+  await p.selectOption("#sessSel", "arm1");
+  await row(p).locator('[data-f="reps"]').fill("10");
+  await row(p).locator('[data-f="weight"]').fill("8");
+  await row(p).locator(".chk").dispatchEvent("click", { detail:2 });
+  assert.match(await p.innerText("#setsV"), /^1 \//);
+  await row(p).locator(".chk").dispatchEvent("click", { detail:2 });
+  assert.match(await p.innerText("#setsV"), /^1 \//, "a double tap on one set still leaves it ticked");
 });
 
 check("every session runs from big lifts to small ones, with arms at the end", async p => {
@@ -1154,12 +1165,12 @@ check("every session runs from big lifts to small ones, with arms at the end", a
   }
   const lift = n => shown[n].map(x => x.replace(/ \(.*|Bodyweight | or light.*/g, ""));
   assert.deepEqual(lift("mon"), ["pull-up", "Incline dumbbell press", "Close neutral chest-supported row", "dip", "Cable lateral raise", "Incline dumbbell curl", "Overhead rope extension"]);
-  assert.deepEqual(lift("tue"), ["Hack squat", "Supported reverse lunge", "Seated two-leg curl", "Two-leg extension", "Standing calf raise", "Rope hammer curl", "Rope triceps pressdown"]);
+  assert.deepEqual(lift("tue"), ["Hack squat", "Supported reverse lunge", "Seated two-leg curl", "Two-leg extension", "Standing calf raise", "Dumbbell hammer curl", "Overhead rope extension"]);
   assert.deepEqual(lift("wed"), ["pull-up", "Machine chest press", "Wider chest-supported row", "Seated shoulder press", "Cable lateral raise", "Reverse pec deck", "Machine preacher curl", "Overhead rope extension"]);
-  assert.deepEqual(lift("arm1"), ["Incline dumbbell curl", "Rope triceps pressdown", "Kneeling cable crunch", "Reverse crunch"]);
-  assert.deepEqual(lift("fri"), ["chin-up", "dip", "Close neutral chest-supported row", "Pec deck", "Cable lateral raise", "Reverse pec deck", "Rope hammer curl", "Overhead rope extension"]);
-  assert.deepEqual(lift("thu"), ["Dumbbell Romanian deadlift", "45-degree leg press", "Machine hip thrust", "Seated two-leg curl", "Standing calf raise", "Farmer carry", "Rope triceps pressdown", "Incline dumbbell curl"]);
-  assert.deepEqual(lift("arm2"), ["Machine preacher curl", "Rope triceps pressdown", "Overhead rope extension", "Kneeling cable crunch"]);
+  assert.deepEqual(lift("arm1"), ["Incline dumbbell curl", "Overhead rope extension", "Kneeling cable crunch", "Reverse crunch"]);
+  assert.deepEqual(lift("fri"), ["chin-up", "dip", "Close neutral chest-supported row", "Pec deck", "Cable lateral raise", "Reverse pec deck", "Dumbbell hammer curl", "Overhead rope extension"]);
+  assert.deepEqual(lift("thu"), ["Dumbbell Romanian deadlift", "45-degree leg press", "Machine hip thrust", "Seated two-leg curl", "Standing calf raise", "Farmer carry", "Overhead rope extension", "Incline dumbbell curl"]);
+  assert.deepEqual(lift("arm2"), ["Machine preacher curl", "Overhead rope extension", "Kneeling cable crunch"]);
 });
 
 check("weeks carry on past 8, survive a reload and restore from a backup", async p => {
