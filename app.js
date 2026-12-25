@@ -3,7 +3,7 @@
 var KEY = "rahul_set_logger_v1";
 var SESSIONS = DATA.S, MEALS = DATA.M;
 // Bump when the program changes so much that it should start again at week 1.
-var PLAN = 2;
+var PLAN = 3;
 var DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 var MUSCLE_LIST = ["Chest","Back","Quads","Hamstrings","Glutes","Shoulders","Biceps","Triceps","Calves","Abs"];
 var MAX_REST_GAP_SEC = 45 * 60;
@@ -106,7 +106,7 @@ function parseBackup(raw){
   function validDay(x){
     return typeof x === "string" && /^\d{4}-\d\d-\d\d$/.test(x) && dateKey(new Date(x+"T12:00:00"))===x;
   }
-  function validKey(k){ return /^[1-9]\d{0,3}:(mon|tue|wed|arm1|fri|thu|arm2|sat)$/.test(k); }
+  function validKey(k){ return /^[1-9]\d{0,3}:(pull|push|both|mon|tue|wed|arm1|fri|thu|arm2|sat)$/.test(k); }
   function validId(id){ return typeof id==="string" && /^[a-zA-Z0-9_-]+$/.test(id); }
   function uniqueIds(list){
     var seen = new Set();
@@ -1304,7 +1304,7 @@ function renderWorkout(){
   var anyBw = b.exercises.some(function(ex){ var d = defOf(ex); return d && d.load==="bw"; });
   h += '<p class="hint">Log weight in kg.'+(anyBw?' Bodyweight sets can leave it blank.':'')+' Tap a set number for <b>W</b> warm-up or <b>D</b> drop set.</p>';
   if(planOf(b)===PLAN) h += '<p class="hint" id="weekNote">'+esc(DATA.W[Number(state.week)===1 ? 0 : 1])+'</p>';
-  if(sess.id==="mon"||sess.id==="fri") h += '<p class="hint">Optional warm-up · 1–2 easy pull-up singles, outside working sets.</p>';
+  if(sess.id==="pull"||sess.id==="both") h += '<p class="hint">Optional warm-up · 1–2 easy pull-up singles, outside working sets.</p>';
 
   b.exercises.forEach(function(ex){
     var def = defOf(ex);
@@ -1488,7 +1488,7 @@ function renderSummary(){
   var b = book(false), t = totals(b), sess = sessionById(state.sessionId), dk = workoutDate(b, t), m = state.mealsByDate[dk] || {};
   var mealsDone = MEALS.filter(function(x){ return mealOf(m,x.id).eaten; }).length;
   var avg = t.rests.length ? t.rests.reduce(function(a,c){return a+c;},0)/t.rests.length : null;
-  var wk = weekSessionsSaved(state.week, b), wkPlanned = planOf(b)===PLAN ? PLANNED.length : 6;
+  var wk = weekSessionsSaved(state.week, b), wkPlanned = planOf(b)===1 ? 6 : PLANNED.length;
   var text = logText(b, m, { date:dk });
 
   var h = '<p class="hint">Week '+esc(state.week)+' · '+esc(sess.label)+' · '+esc(fmtDate(dk))+'</p>';

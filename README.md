@@ -1,10 +1,10 @@
 # Rahul's Workout Set Logger
 
-A fast, offline-first mobile workout, bodyweight, and meal log for an open-ended Upper/Lower program focused on arms and back. [Open the app](https://rahul-set-logger.netlify.app).
+A fast, offline-first mobile workout, bodyweight, and meal log for an open-ended push/pull/lower program focused on arms and back. [Open the app](https://rahul-set-logger.netlify.app).
 
 ## Features
 
-- **Program:** Every week trains biceps and triceps daily, at 28 sets a week each, and back at 24, over seven days: Upper 1, Lower 1, Upper 2, Arms 1, Upper 3, Lower 2, Arms 2. There is no last week. Sessions go from big lifts to small ones: upper days alternate pulls and presses, then shoulders, then arms; lower days put legs, calves and carries before arms.
+- **Program:** Every week trains biceps and triceps at 28 sets each and back at 24, over seven days: Pull, Lower 1, Push, Arms 1, Push & Pull, Lower 2, Arms 2. There is no last week. Pull Day has back and biceps, Push Day has chest, shoulders and triceps, and Push & Pull Day has both. Sessions go from big lifts to small ones, with arms last on lifting days.
 - **Smart gym logging:** Sessions follow their order, not the weekday. Each new day opens on the one after your last saved session (Arms Day 2 leads to the next week, and a new program starts again at week 1 with old workouts kept in History). **Finish** saves the workout to History by itself, and tapping it again after more sets or edits updates the same entry. A workout with unsaved sets stays on screen until you save or clear it. Tap any set number (`1`, `2`, `3`) to mark **Warm-up (`W`)** or **Drop (`D`)** sets (warm-ups are excluded from working-set volume and counts). Optional **RIR (0–4)** effort column in Settings.
 - **Live PRs & double-progression cues:** Marks the best set of an exercise as a `🏆 PR` when it beats everything logged on earlier dates, including earlier programs. Suggests more load only after every planned set reaches the top of its rep range at one weight. **Copy weights** and **Fill** only touch sets that are not ticked.
 - **Machine taken? 1-tap Swap:** Every exercise includes planned backup swaps (`⇄ Swap`) that keep the slot's sets and rest targets. Ticked sets stay under the exercise they were done on, and only the remaining sets move.
