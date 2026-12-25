@@ -2,6 +2,8 @@
 "use strict";
 var KEY = "rahul_set_logger_v1";
 var SESSIONS = DATA.S, MEALS = DATA.M;
+// Bump when the program changes so much that it should start again at week 1.
+var PLAN = 2, WEEKS = 8;
 var DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 var MUSCLE_LIST = ["Chest","Back","Quads","Hamstrings","Glutes","Shoulders","Biceps","Triceps","Calves","Abs"];
 var MAX_REST_GAP_SEC = 45 * 60;
@@ -20,7 +22,8 @@ var SWAP_LOADS = {
   "Captain's chair leg raise":"bw",
   "45-degree back extension":"bw",
   "Bulgarian split squat":"bw",
-  "Dead hang":"bw"
+  "Dead hang":"bw",
+  "Close-grip push-up":"bw"
 };
 
 function uid(p){ return p + Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
@@ -35,6 +38,20 @@ function shiftDateKey(k, delta){
 function fmtDate(k){ var p=k.split("-"); var d=new Date(+p[0],+p[1]-1,+p[2]); var mon=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; return DAYS[d.getDay()]+" "+d.getDate()+" "+mon[d.getMonth()]; }
 function fmt(sec){ sec=Math.max(0,Math.floor(sec)); var h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60), s=sec%60; return h>0 ? h+":"+pad(m)+":"+pad(s) : m+":"+pad(s); }
 function sessionById(id){ for(var i=0;i<SESSIONS.length;i++) if(SESSIONS[i].id===id) return SESSIONS[i]; return SESSIONS[0]; }
+// "sets" is one number, or one per week. 0 means not trained that week, and a
+// row that is always 0 is a retired exercise kept so old History still reads.
+function setsIn(def, week){ return Array.isArray(def.sets) ? def.sets[week-1] : def.sets; }
+function sessionsIn(week){
+  return SESSIONS.filter(function(s){ return s.exercises.some(function(d){ return setsIn(d, week) > 0; }); });
+}
+function program(week, sessId){
+  var s = sessionById(sessId);
+  return { id:s.id, label:s.label, exercises:s.exercises.map(function(d){
+    return Object.assign({}, d, { sets:setsIn(d, week) });
+  }).filter(function(d){ return d.sets > 0; }) };
+}
+function currentProgram(){ return program(state.week, state.sessionId); }
+function planOf(x){ return (x && x.plan) || 1; }
 
 function parseRestTarget(restStr){
   if(!restStr) return { min:120, max:180 };
@@ -81,7 +98,7 @@ function getPrefs(){
 // ---------- state ----------
 function fresh(){
   return {
-    v:1, week:"1", sessionId:SESSIONS[0].id, tab:"workout", openedDay:dateKey(),
+    v:1, plan:PLAN, week:"1", sessionId:SESSIONS[0].id, tab:"workout", openedDay:dateKey(),
     books:{}, mealsByDate:{}, bodyweightByDate:{}, prefs:defaultPrefs(), history:[]
   };
 }
@@ -94,7 +111,7 @@ function parseBackup(raw){
   function validDay(x){
     return typeof x === "string" && /^\d{4}-\d\d-\d\d$/.test(x) && dateKey(new Date(x+"T12:00:00"))===x;
   }
-  function validKey(k){ return /^[1-8]:(mon|tue|wed|thu|fri|sat)$/.test(k); }
+  function validKey(k){ return /^[1-8]:(mon|tue|wed|arm1|fri|thu|arm2|sat)$/.test(k); }
   function validId(id){ return typeof id==="string" && /^[a-zA-Z0-9_-]+$/.test(id); }
   function uniqueIds(list){
     var seen = new Set();
@@ -130,6 +147,7 @@ function parseBackup(raw){
   check(object(data) && data.v===1 && validKey(data.week+":"+data.sessionId));
   check(["workout","meals","history","summary"].includes(data.tab));
   check(object(data.books) && object(data.mealsByDate) && Array.isArray(data.history));
+  check([data].concat(Object.values(data.books), data.history).every(function(x){ return object(x) && (x.plan==null || Number.isInteger(x.plan)); }));
   check(data.openedDay==null || validDay(data.openedDay));
   if(data.bodyweightByDate != null){
     check(object(data.bodyweightByDate));
@@ -170,6 +188,7 @@ function load(){
     if(!parsed.bodyweightByDate) parsed.bodyweightByDate = {};
     if(!parsed.prefs) parsed.prefs = defaultPrefs();
     hydrateBookDefs(parsed);
+    startPlan(parsed);
     return parsed;
   }
   catch(e){ storageIssue="damaged"; return fresh(); }
@@ -191,6 +210,24 @@ function hydrateBookDefs(data){
       }
     });
   });
+}
+
+// Move a log from an earlier program to week 1 of this one. History is kept, and
+// so are ticked sets that were never saved. Everything else starts clean.
+function startPlan(data){
+  if(planOf(data) === PLAN) return;
+  function unsaved(k){
+    var b = data.books[k];
+    if(!b || !b.exercises.some(function(e){ return e.sets.some(function(s){ return s.done; }); })) return false;
+    var h = linkedEntryFor(b, k, data.history);
+    return !h || exercisesSignature(b.exercises) !== exercisesSignature(h.exercises);
+  }
+  Object.keys(data.books).forEach(function(k){ if(!unsaved(k)) delete data.books[k]; });
+  data.plan = PLAN;
+  if(!data.books[data.week+":"+data.sessionId]){
+    data.week = "1";
+    data.sessionId = SESSIONS[0].id;
+  }
 }
 
 var state = load();
@@ -247,6 +284,7 @@ function emptySet(){
 }
 function buildBook(session){
   return {
+    plan:PLAN,
     startedAt:null, finishedAt:null, restStart:null, lastDoneAt:null,
     logDate:null, savedHistoryId:null, touched:false,
     exercises: session.exercises.map(function(def){
@@ -278,7 +316,7 @@ function bkey(){ return state.week + ":" + state.sessionId; }
 var ephemeralCache = { key:null, book:null };
 function book(create){
   var k = bkey();
-  var sess = sessionById(state.sessionId);
+  var sess = currentProgram();
   var existing = state.books[k];
   if(existing && !existing.touched && !hasAnyUserData(existing) && !matchesProgramSetCounts(existing, sess)){
     delete state.books[k];
@@ -314,12 +352,16 @@ function defOf(ex, sessId){
 function programDef(ex, sessId){
   var s = sessionById(sessId || state.sessionId);
   if(ex.defId){
-    for(var i=0;i<s.exercises.length;i++) if(s.exercises[i].id===ex.defId) return s.exercises[i];
+    for(var i=0;i<s.exercises.length;i++) if(s.exercises[i].id===ex.defId) return withSets(s.exercises[i]);
   }
   if(ex.defName){
-    for(var j=0;j<s.exercises.length;j++) if(s.exercises[j].name===ex.defName) return s.exercises[j];
+    for(var j=0;j<s.exercises.length;j++) if(s.exercises[j].name===ex.defName) return withSets(s.exercises[j]);
   }
   return ex.def || null;
+  // The workout's own copy knows how many sets were planned when it was made.
+  function withSets(d){
+    return Object.assign({}, d, { sets:(ex.def && Number(ex.def.sets)) || setsIn(d, state.week) || ex.sets.length });
+  }
 }
 
 function mealsForDate(dk, create){
@@ -496,13 +538,14 @@ function setText(s, ex, def){
   return base;
 }
 
-function linkedEntryFor(b, key){
+function linkedEntryFor(b, key, history){
   if(!b) return null;
+  history = history || state.history;
   if(b.savedHistoryId){
-    return state.history.find(function(h){ return h.id===b.savedHistoryId; }) || null;
+    return history.find(function(h){ return h.id===b.savedHistoryId; }) || null;
   }
   if(!("savedHistoryId" in b) && b.logDate){
-    return state.history.find(function(h){ return h.bookKey===key && h.dateKey===b.logDate; }) || null;
+    return history.find(function(h){ return h.bookKey===key && h.dateKey===b.logDate; }) || null;
   }
   return null;
 }
@@ -616,23 +659,24 @@ function compareHistoryChron(a, b){
   return historyTime(a) - historyTime(b);
 }
 
-// The eight weeks can be run more than once. A big step back in week number, or
+// The eight weeks can be run more than once. A new program, a big step back in week number, or
 // the same session weeks later, starts a new run of the program.
 function weekHistory(week, b){
   var linked = linkedHistoryEntry(b);
   var list = state.history.slice();
-  var draft = !linked && b && b.logDate && b.lastDoneAt ? { id:"draft", draft:true, week:state.week, bookKey:bkey(), dateKey:b.logDate, savedAt:b.lastDoneAt } : null;
+  var draft = !linked && b && b.logDate && b.lastDoneAt ? { id:"draft", draft:true, plan:planOf(b), week:state.week, bookKey:bkey(), dateKey:b.logDate, savedAt:b.lastDoneAt } : null;
   if(draft) list.push(draft);
   list.sort(compareHistoryChron);
-  var run = 0, prevWeek = null, seen = {}, target = null;
+  var run = 0, prevWeek = null, prevPlan = null, seen = {}, target = null;
   var anchor = draft || linked;
   if(anchor && String(anchor.week)!==String(week)) anchor = null;
   var runs = list.map(function(h){
     var w = Number(h.week)||1;
-    if(prevWeek!==null && (prevWeek - w >= 4 || (seen[h.bookKey] && daysBetween(seen[h.bookKey], h.dateKey) >= CYCLE_GAP_DAYS))){ run++; seen = {}; }
+    if(prevWeek!==null && (planOf(h)!==prevPlan || prevWeek - w >= 4 || (seen[h.bookKey] && daysBetween(seen[h.bookKey], h.dateKey) >= CYCLE_GAP_DAYS))){ run++; seen = {}; }
     seen[h.bookKey] = h.dateKey;
     prevWeek = w;
-    if(anchor ? h===anchor : String(h.week)===String(week)) target = run;
+    prevPlan = planOf(h);
+    if(anchor ? h===anchor : (prevPlan===PLAN && String(h.week)===String(week))) target = run;
     return run;
   });
   return list.filter(function(h, i){ return runs[i]===target && !h.draft && String(h.week)===String(week); });
@@ -1005,12 +1049,18 @@ function sessionChanged(){
 function renderHeader(){
   var w=document.getElementById("weekSel"), s=document.getElementById("sessSel");
   if(!w.options.length){
-    for(var i=1;i<=8;i++){
-      var o=document.createElement("option"); o.value=String(i); o.textContent="Week "+i; w.appendChild(o);
-    }
-    SESSIONS.forEach(function(x){
-      var o=document.createElement("option"); o.value=x.id; o.textContent=x.label; s.appendChild(o);
-    });
+    for(var i=1;i<=WEEKS;i++) w.appendChild(new Option("Week "+i, String(i)));
+  }
+  // Also list a session outside this week's plan while it holds a workout.
+  var planned = sessionsIn(state.week);
+  var list = SESSIONS.filter(function(x){
+    var k = state.week+":"+x.id;
+    return planned.includes(x) || x.id===state.sessionId || hasUnsavedWork(state.books[k], k);
+  });
+  var ids = list.map(function(x){ return x.id; }).join();
+  if(s.dataset.ids !== ids){
+    s.dataset.ids = ids;
+    s.replaceChildren.apply(s, list.map(function(x){ return new Option(x.label, x.id); }));
   }
   w.value=state.week; s.value=state.sessionId;
   document.getElementById("finishBtn").textContent = state.tab==="summary" ? "Workout" : "Finish";
@@ -1170,7 +1220,8 @@ function renderWorkout(){
 
   var anyBw = b.exercises.some(function(ex){ var d = defOf(ex); return d && d.load==="bw"; });
   h += '<p class="hint">Log weight in kg.'+(anyBw?' Bodyweight sets can leave it blank.':'')+' Tap a set number for <b>W</b> warm-up or <b>D</b> drop set.</p>';
-  if(sess.id==="mon"||sess.id==="wed") h += '<p class="hint">Optional warm-up · 1–2 easy pull-up singles, outside working sets.</p>';
+  if(planOf(b)===PLAN && DATA.W[state.week-1]) h += '<p class="hint" id="weekNote">'+esc(DATA.W[state.week-1])+'</p>';
+  if(sess.id==="mon"||sess.id==="fri") h += '<p class="hint">Optional warm-up · 1–2 easy pull-up singles, outside working sets.</p>';
 
   b.exercises.forEach(function(ex){
     var def = defOf(ex);
@@ -1351,7 +1402,7 @@ function renderSummary(){
   var b = book(false), t = totals(b), sess = sessionById(state.sessionId), dk = workoutDate(b, t), m = state.mealsByDate[dk] || {};
   var mealsDone = MEALS.filter(function(x){ return mealOf(m,x.id).eaten; }).length;
   var avg = t.rests.length ? t.rests.reduce(function(a,c){return a+c;},0)/t.rests.length : null;
-  var wk = weekSessionsSaved(state.week, b);
+  var wk = weekSessionsSaved(state.week, b), wkPlanned = planOf(b)===PLAN ? sessionsIn(state.week).length : 6;
   var text = logText(b, m, { date:dk });
 
   var h = '<p class="hint">Week '+esc(state.week)+' · '+esc(sess.label)+' · '+esc(fmtDate(dk))+'</p>';
@@ -1367,7 +1418,7 @@ function renderSummary(){
   }
 
   h += '<div class="card"><div class="big3"><div><div class="v">'+t.done+'</div><div class="l">Working sets</div></div><div><div class="v" id="elapsedV">'+elapsedText(b,t)+'</div><div class="l">Active time</div></div><div><div class="v">'+volumeText(t.volume)+'</div><div class="l">Volume (kg)</div></div></div></div>';
-  h += '<div class="card"><h2>This week</h2><div class="kv"><span>Week '+esc(state.week)+' sessions saved</span><span>'+wk+' of 6</span></div><div class="bar"><i style="width:'+Math.min(100,wk/6*100)+'%"></i></div></div>';
+  h += '<div class="card"><h2>This week</h2><div class="kv"><span>Week '+esc(state.week)+' sessions saved</span><span>'+wk+' of '+wkPlanned+'</span></div><div class="bar"><i style="width:'+Math.min(100,wk/wkPlanned*100)+'%"></i></div></div>';
   h += '<div class="card"><h2>Key insights</h2>';
   h += '<div class="kv"><span>Average rest</span><span>'+(avg===null?'—':fmt(avg))+'</span></div>';
   h += '<div class="kv"><span>Working sets completed</span><span>'+t.done+' / '+t.planned+'</span></div>';
@@ -1420,7 +1471,7 @@ function weeklyMuscleSets(week, b){
   });
   Object.keys(state.books||{}).forEach(function(k){
     var draft = state.books[k];
-    if(!k.startsWith(week+":") || countedKeys.has(k) || linkedEntryFor(draft, k)) return;
+    if(planOf(draft)!==planOf(b) || !k.startsWith(week+":") || countedKeys.has(k) || linkedEntryFor(draft, k)) return;
     if(!draft.logDate || Math.abs(daysBetween(draft.logDate, dateKey())) >= CYCLE_GAP_DAYS) return;
     tallyExercises(state.books[k].exercises, k.split(":")[1]);
   });
@@ -1464,7 +1515,7 @@ function renderProgressView(){
       var cls = val >= 10 && val <= 20 ? "opt" : (val > 20 ? "high" : "");
       h += '<div class="mbar-row"><div class="mbar-head"><span>'+esc(m)+'</span><span>'+val+(val===1?' set':' sets')+'</span></div><div class="mbar-track"><i class="'+cls+'" style="width:'+pct+'%"></i></div></div>';
     });
-    h += '<p class="foot-note">Primary muscles receive 1 set credit; secondary synergistic muscles receive 0.5. Green = 10–20 optimal weekly sets.</p>';
+    h += '<p class="foot-note">Primary muscles receive 1 set credit; secondary synergistic muscles receive 0.5. Green = 10–20 optimal weekly sets.'+(state.week<=4?' Biceps and triceps go past 20 on purpose in Weeks 1–4.':'')+'</p>';
   }
   h += '</div>';
 
@@ -1646,6 +1697,15 @@ function storeBodyweight(text){
   return true;
 }
 
+// A session outside this week's plan has nothing to rebuild, so leave it.
+function resetSession(){
+  var sess = currentProgram();
+  if(sess.exercises.length) state.books[bkey()] = buildBook(sess);
+  else {
+    delete state.books[bkey()];
+    state.sessionId = sessionsIn(state.week)[0].id;
+  }
+}
 function useSession(key){
   var p = key.split(":");
   state.week = p[0]; state.sessionId = p[1]; state.tab = "workout";
@@ -1655,7 +1715,7 @@ function useSession(key){
 function bookFromHistory(h){
   var end = historyTime(h);
   var b = {
-    startedAt:null, finishedAt:h.finishedAt||end, restStart:null, lastDoneAt:null,
+    plan:planOf(h), startedAt:null, finishedAt:h.finishedAt||end, restStart:null, lastDoneAt:null,
     logDate:h.dateKey, savedHistoryId:h.id, touched:true,
     exercises:h.exercises.map(function(e){
       return { id:uid("e"), name:e.name, defId:e.defId||null, defName:e.defName||null, def:e.def||null, custom:!!e.custom, swappedFrom:e.swappedFrom||null,
@@ -1673,17 +1733,23 @@ function bookFromHistory(h){
 // Sessions run in order, whatever the weekday. This is the one after the latest
 // saved session, passing over any already done out of order.
 function nextSession(today){
-  var last = state.history.slice().sort(compareHistoryChron).pop();
-  if(!last) return null;
-  var week = Number(last.week), i = SESSIONS.indexOf(sessionById(last.sessionId));
+  if(!state.history.length) return null;
+  var done = state.history.filter(function(h){ return planOf(h) === PLAN; }).sort(compareHistoryChron);
+  var order = [];
+  for(var w = 1; w <= WEEKS; w++) sessionsIn(w).forEach(function(s){ order.push({ week:String(w), sessionId:s.id }); });
+  var last = done.pop();
+  if(!last) return order[0];
+  done.push(last);
+  function keyOf(x){ return x.week+":"+x.sessionId; }
+  var i = order.findIndex(function(x){ return keyOf(x) === last.bookKey; });
   function doneRecently(key){
-    return state.history.some(function(h){ return h.bookKey === key && Math.abs(daysBetween(h.dateKey, today)) < CYCLE_GAP_DAYS; });
+    return done.some(function(h){ return h.bookKey === key && Math.abs(daysBetween(h.dateKey, today)) < CYCLE_GAP_DAYS; });
   }
-  for(var n = 0; n < SESSIONS.length * 8; n++){
-    if(++i === SESSIONS.length){ i = 0; week = week % 8 + 1; }
-    if(!doneRecently(week+":"+SESSIONS[i].id)) break;
+  for(var n = 0; n < order.length; n++){
+    i = (i + 1) % order.length;
+    if(!doneRecently(keyOf(order[i]))) break;
   }
-  return { week:String(week), sessionId:SESSIONS[i].id };
+  return order[i];
 }
 
 // A new day opens on the next session. Week 8 leads back to week 1. Unsaved
@@ -1989,12 +2055,12 @@ app.addEventListener("click", function(ev){
   }
   if(btn.id === "startFresh"){
     if(hasUnsavedWork(state.books[bkey()], bkey())) return;
-    state.books[bkey()] = buildBook(sessionById(state.sessionId));
+    resetSession();
     render(); window.scrollTo(0, 0);
     return;
   }
   if(btn.id === "clearYes"){
-    state.books[bkey()] = buildBook(sessionById(state.sessionId));
+    resetSession();
     ui.clearAsk = false;
     render();
     return;
@@ -2064,6 +2130,7 @@ app.addEventListener("click", function(ev){
       savedAt:Date.now(),
       finishedAt:bk.finishedAt,
       dateKey:dk,
+      plan:planOf(bk),
       week:state.week,
       sessionId:state.sessionId,
       bookKey:bkey(),
@@ -2186,6 +2253,7 @@ app.addEventListener("click", function(ev){
   if(btn.id === "importBtn"){ document.getElementById("importFile").click(); return; }
   if(btn.id === "importNo"){ ui.importAsk=null; render(false); return; }
   if(btn.id === "importYes" && ui.importAsk){
+    startPlan(ui.importAsk);
     if(save(ui.importAsk)){
       state = ui.importAsk;
       if(!state.bodyweightByDate) state.bodyweightByDate = {};
@@ -2271,6 +2339,8 @@ document.getElementById("importFile").addEventListener("change",function(ev){
 
 document.getElementById("weekSel").addEventListener("change", function(e){
   state.week = e.target.value;
+  var sessions = sessionsIn(state.week);
+  if(!sessions.some(function(x){ return x.id===state.sessionId; })) state.sessionId = sessions[0].id;
   sessionChanged();
   render();
 });
@@ -2341,6 +2411,7 @@ window.addEventListener("storage", function(e){
   state.mealsByDate = next.mealsByDate;
   state.bodyweightByDate = next.bodyweightByDate || {};
   state.history = next.history;
+  state.plan = next.plan;
   state.prefs = next.prefs;
   var typing = document.activeElement && app.contains(document.activeElement) &&
     (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "TEXTAREA");
