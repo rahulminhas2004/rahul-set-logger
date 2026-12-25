@@ -253,13 +253,89 @@ function save(replacement){
     var next=JSON.stringify(replacement || state);
     if(localStorage.getItem(KEY)!==storedRaw) storageIssue="conflict";
     else {
-      if(next!==storedRaw) localStorage.setItem(KEY,next);
+      if(next!==storedRaw){ localStorage.setItem(KEY,next); logChanged(); }
       storedRaw=next;
       storageIssue="";
     }
   } catch(e){ if(storageIssue!=="damaged") storageIssue="unavailable"; }
   showStorage();
   return !storageIssue;
+}
+
+// ---------- online copy ----------
+// Kept apart from the log, so the code never ends up in an exported backup.
+var SYNC_KEY = KEY + "_sync";
+var SYNC_DELAY_MS = 10000, SYNC_GAP_MS = 120000;
+var syncTimer = null, syncing = false, syncError = "";
+function getSync(){
+  try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch(e){ return {}; }
+}
+function setSync(next){
+  try {
+    if(next) localStorage.setItem(SYNC_KEY, JSON.stringify(next));
+    else localStorage.removeItem(SYNC_KEY);
+    return true;
+  } catch(e){ return false; }
+}
+function logChanged(){
+  var sync = getSync();
+  if(!sync.code) return;
+  if(!sync.pending){ sync.pending = true; setSync(sync); }
+  scheduleSync();
+}
+function scheduleSync(){
+  var sync = getSync();
+  if(!sync.code || !sync.pending) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(sendLog, Math.max(SYNC_DELAY_MS, (sync.sentAt||0) + SYNC_GAP_MS - Date.now()));
+}
+async function sendLog(){
+  var sync = getSync(), sent = storedRaw;
+  if(!sync.code || !sync.pending || syncing || storageIssue || !sent) return;
+  clearTimeout(syncTimer);
+  syncing = true;
+  syncError = "";
+  showSync();
+  try {
+    var res = await fetch("/api/log", {
+      method:"PUT", body:sent, signal:AbortSignal.timeout(30000),
+      headers:{ "Content-Type":"application/json", "Authorization":"Bearer "+sync.code }
+    });
+    var now = getSync();
+    if(now.code !== sync.code) return;
+    if(res.ok){
+      now.sentAt = Date.now();
+      now.pending = localStorage.getItem(KEY) !== sent;
+      setSync(now);
+    } else if(res.status===401) syncError = "That code was not accepted. Disconnect, then enter it again.";
+    else syncError = "The online copy could not be updated. It will try again.";
+  } catch(e){ syncError = "No connection. It will send when you are back online."; }
+  finally {
+    syncing = false;
+    showSync();
+    if(!syncError) scheduleSync();
+  }
+}
+function syncText(){
+  var sync = getSync();
+  if(syncing) return "Sending…";
+  if(syncError) return syncError;
+  if(!sync.sentAt) return "Not sent yet.";
+  var at = new Date(sync.sentAt);
+  return "Last sent "+fmtDate(dateKey(at))+", "+pad(at.getHours())+":"+pad(at.getMinutes())+(sync.pending ? ". Newer changes will follow." : ".");
+}
+function showSync(){
+  var el = document.getElementById("syncStatus");
+  if(!el) return;
+  el.textContent = syncText();
+  el.classList.toggle("bad", !!syncError);
+}
+function syncCard(){
+  var on = !!getSync().code;
+  return '<div class="card"><h2>Online copy for your coach</h2>'+(on
+    ? '<div class="status'+(syncError?' bad':'')+'" id="syncStatus" role="status">'+esc(syncText())+'</div><button class="btn block" id="syncNow">Send now</button><button class="btn block" id="syncOff">Disconnect</button>'
+    : '<div class="bw-row"><input id="syncCode" placeholder="Your code" aria-label="Online copy code" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" aria-describedby="syncErr"><button class="btn sm" id="syncOn">Connect</button></div><div class="field-error" id="syncErr" role="alert"></div>')+
+    '<p class="foot-note">'+(on ? 'Workouts, meals and bodyweight are sent by themselves after you change them. Disconnecting stops this, but does not delete what was sent.' : 'Sends your workouts, meals and bodyweight to a private online copy that your coach can read. Only someone with the code can open it.')+'</p></div>';
 }
 
 function downloadFile(raw, filename, mime){
@@ -1643,6 +1719,7 @@ function renderHistory(){
     }
   }
 
+  h += syncCard();
   h += '<div class="card"><h2>Backup &amp; export</h2><button class="btn block" id="exportBtn">Export backup (JSON)</button><button class="btn block" id="exportCsvBtn">Export workouts (CSV)</button><button class="btn block" id="importBtn">Import backup (JSON)</button>';
   if(ui.importAsk) h += '<div class="confirm">Replace the data on this device with the backup file ('+ui.importAsk.history.length+' saved sessions)?<div class="btns"><button class="btn" id="importNo">Cancel</button><button class="btn danger" id="importYes">Yes, restore</button></div></div>';
   h += '<div class="status" id="backupStatus" role="status">'+esc(ui.backupStatus||"")+'</div><p class="foot-note">Export JSON keeps a full copy of sessions, meals, bodyweight and history. Export CSV opens cleanly in Excel, Numbers, or Google Sheets.</p></div>';
@@ -2240,6 +2317,33 @@ app.addEventListener("click", function(ev){
     return;
   }
 
+  if(btn.id === "syncOn"){
+    var codeEl = document.getElementById("syncCode"), code = codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if(code.length < 16 || !save() || !setSync({ code:code, pending:true })){
+      document.getElementById("syncErr").textContent = code.length < 16 ? "Enter the full 16-character code." : "This phone could not save the code.";
+      codeEl.focus();
+      return;
+    }
+    syncError = "";
+    render(false);
+    sendLog();
+    return;
+  }
+  if(btn.id === "syncNow"){
+    var toSend = getSync();
+    toSend.pending = true;
+    setSync(toSend);
+    sendLog();
+    return;
+  }
+  if(btn.id === "syncOff"){
+    clearTimeout(syncTimer);
+    setSync(null);
+    syncError = "";
+    render(false);
+    return;
+  }
+
   if(btn.id === "exportBtn"){
     downloadBackup(JSON.stringify(state,null,2), "backup");
     document.getElementById("backupStatus").textContent = "Backup file created.";
@@ -2395,7 +2499,8 @@ function onWake(){ if(!rollover()) updateStats(); syncWakeLock(); }
 setInterval(onWake, 1000);
 // Only a return to the app may change the session, never the clock alone.
 function onReturn(){ if(!ui.modal && advanceToNext()) render(false); onWake(); }
-document.addEventListener("visibilitychange", function(){ if(document.visibilityState==="visible") onReturn(); else syncWakeLock(); });
+document.addEventListener("visibilitychange", function(){ if(document.visibilityState==="visible"){ onReturn(); scheduleSync(); } else { syncWakeLock(); sendLog(); } });
+window.addEventListener("online", sendLog);
 window.addEventListener("pageshow", onReturn);
 
 function dataSignature(d){
@@ -2426,6 +2531,7 @@ window.addEventListener("storage", function(e){
 
 advanceToNext();
 render(false);
+scheduleSync();
 document.getElementById("updateBtn").addEventListener("click", function(){ location.reload(); });
 if("serviceWorker" in navigator && window.isSecureContext && /^https?:$/.test(location.protocol)){
   navigator.serviceWorker.addEventListener("message", function(ev){

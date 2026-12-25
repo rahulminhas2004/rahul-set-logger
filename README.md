@@ -14,6 +14,14 @@ A fast, offline-first mobile workout, bodyweight, and meal log for an eight-week
 - **Works on weak signal:** Opens from the copy saved on the phone, checks for a new version in the background, and offers **Update now** when one is ready.
 - **Progress Dashboard & Exports:** 84-day activity heatmap, weekly muscle-group set coverage bars, lifetime tonnage, inline SVG e1RM strength curves, full JSON backup/restore, and **CSV spreadsheet export**.
 
+## Online copy
+
+History has an optional **Online copy for your coach** card. After the code is entered once, the app sends the whole log (workouts, drafts, meals and bodyweight) to `/api/log`: about 10 seconds after a change, at most every two minutes, and when the phone locks. Offline changes are sent later. The log on the phone stays the original.
+
+- `netlify/functions/log.mjs` stores it in the private Netlify Blobs store `training-log`. If a shorter log arrives, for example from a wiped phone, the fuller one is kept under `before/`.
+- The code is the site's `LOG_CODE` environment variable. Changing it needs a new publish. Never commit it.
+- To read the log: `curl -H "Authorization: Bearer $LOG_CODE" https://rahul-set-logger.netlify.app/api/log`
+
 ## Logging rules
 
 - Use kg per set (up to 1,000 kg), including decimals like `12.5` or `12,5 kg`, and per-side loads like `50/side`. Enter `BW` for bodyweight (or leave blank on BW exercises), `+5` / `BW+5` for added load, and `BW-5` for assistance. On an assisted machine, enter the help shown on the stack (`20` is logged as `BW-20`).
@@ -23,12 +31,13 @@ A fast, offline-first mobile workout, bodyweight, and meal log for an eight-week
 
 ## Development & Regression Tests
 
-This is a zero-dependency static PWA. Run `python3 -m http.server 8000 --bind 127.0.0.1` from the project directory and open [localhost](http://127.0.0.1:8000).
+The app itself is a static PWA with no dependencies. Only the online copy's function uses a package. Run `python3 -m http.server 8000 --bind 127.0.0.1` from the project directory and open [localhost](http://127.0.0.1:8000).
 
 ```sh
+npm install
 npm install --no-save --no-package-lock playwright
 npx playwright install chromium
-node --test logger.test.cjs
+node --test logger.test.cjs log.test.mjs
 ```
 
-Set `CHROMIUM_PATH` to use an existing Chromium executable. `netlify.toml` publishes the project root while blocking public downloads of `logger.test.cjs`, `README.md`, and `netlify.toml`.
+Set `CHROMIUM_PATH` to use an existing Chromium executable. `netlify.toml` publishes the project root while blocking public downloads of the tests, `README.md`, the package files, the function source and `netlify.toml`.

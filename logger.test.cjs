@@ -13,6 +13,7 @@ before(async () => {
   const types = {html:"text/html", js:"text/javascript", svg:"image/svg+xml", json:"application/json", png:"image/png"};
   server = http.createServer((req, res) => {
     if (hold) return;
+    if (req.url === "/api/log") return answerLog(req, res);
     const name = req.url === "/" ? "index.html" : req.url.slice(1);
     if (!/^(index\.html|app\.js|sw\.js|manifest\.json|icon\.svg|icon-(180|192|512)\.png)$/.test(name)) {
       return res.writeHead(404).end();
@@ -1284,4 +1285,109 @@ check("old History can still be edited, and an old backup restores into the new 
   assert.equal(await where(p), "1mon");
   assert.equal((await read(p)).plan, 2);
   assert.equal((await read(p)).history.length, 1);
+});
+
+const CODE = "ABCDEFGHJKMNPQRS";
+// The test server stands in for the online copy.
+let api;
+function answerLog(req, res) {
+  if (api.down) return req.socket.destroy();
+  let body = "";
+  req.on("data", part => { body += part; });
+  req.on("end", () => {
+    api.got.push({ code:req.headers.authorization, log:JSON.parse(body) });
+    res.writeHead(api.status, { "Content-Type":"application/json" }).end("{}");
+  });
+}
+function online(p) {
+  api = { status:200, down:false, got:[] };
+  api.wait = async n => { for (let i=0; i<60 && api.got.length<n; i++) await p.waitForTimeout(50); assert.equal(api.got.length, n); };
+}
+async function connect(p) {
+  await tab(p, "history");
+  await p.fill("#syncCode", "abcd-efgh-jkmn-pqrs");
+  await p.click("#syncOn");
+}
+const status = (p, text) => p.waitForFunction(t => new RegExp(t).test(document.querySelector("#syncStatus")?.textContent), text);
+
+check("nothing leaves the phone until a code is entered, then workouts and meals are sent", async p => {
+  online(p);
+  await p.clock.install({ time:new Date("2026-06-02T10:00:00Z") });
+  await p.reload();
+  await log(p, "10", "70", 0);
+  await p.clock.runFor(200000);
+  assert.equal(api.got.length, 0);
+
+  await tab(p, "history");
+  await p.fill("#syncCode", "ABCD");
+  await p.click("#syncOn");
+  assert.match(await p.innerText("#syncErr"), /16-character/);
+  await connect(p);
+  await api.wait(1);
+  await status(p, "Last sent");
+  assert.equal(api.got[0].code, "Bearer "+CODE);
+  assert.deepEqual(api.got[0].log, await read(p));
+
+  // Several quick changes go together, no more than once every two minutes.
+  await tab(p, "meals");
+  await p.locator('[data-act="meal"]').first().click();
+  await p.locator('[data-act="meal"]').nth(1).click();
+  await p.clock.runFor(60000);
+  assert.equal(api.got.length, 1);
+  await p.clock.runFor(65000);
+  await api.wait(2);
+  assert.equal(Object.values(Object.values(api.got[1].log.mealsByDate)[0]).filter(m => m.eaten).length, 2);
+  await p.clock.runFor(300000);
+  assert.equal(api.got.length, 2, "nothing new, nothing sent");
+});
+
+check("changes made offline are sent later, and the code stays out of backups", async p => {
+  online(p);
+  await connect(p);
+  await api.wait(1);
+  await status(p, "Last sent");
+  api.down = true;
+  await tab(p, "workout");
+  await log(p, "10", "70", 0);
+  await tab(p, "history");
+  await p.click("#syncNow");
+  await status(p, "No connection");
+  assert.match(await p.innerText("#savedInd"), /Saved on device/);
+  await p.reload();
+  api.down = false;
+  await p.evaluate(() => dispatchEvent(new Event("online")));
+  await api.wait(2);
+  assert.equal(api.got[1].log.books["1:tue"].exercises[0].sets[0].reps, "10");
+
+  await tab(p, "history");
+  const dl = p.waitForEvent("download");
+  await p.click("#exportBtn");
+  assert.ok(!fs.readFileSync(await (await dl).path(), "utf8").includes(CODE));
+});
+
+check("locking the phone sends straight away, and a wrong code or disconnecting is clear", async p => {
+  online(p);
+  await connect(p);
+  await api.wait(1);
+  await status(p, "Last sent");
+  await tab(p, "workout");
+  await log(p, "10", "70", 0);
+  await p.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value:"hidden", configurable:true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await api.wait(2);
+
+  api.status = 401;
+  await tab(p, "history");
+  await p.click("#syncNow");
+  await status(p, "not accepted");
+  assert.equal(await p.locator("#syncStatus.bad").count(), 1);
+  await p.click("#syncOff");
+  assert.equal(await p.isVisible("#syncCode"), true);
+  await tab(p, "workout");
+  await log(p, "10", "70", 1);
+  await p.evaluate(() => dispatchEvent(new Event("online")));
+  await p.waitForTimeout(200);
+  assert.equal(api.got.length, 3);
 });

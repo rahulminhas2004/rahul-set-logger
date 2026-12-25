@@ -1,0 +1,7 @@
+{
+  "name": "rahul-set-logger",
+  "private": true,
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15"
+  }
+}
