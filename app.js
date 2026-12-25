@@ -2007,7 +2007,7 @@ app.addEventListener("click", function(ev){
     var setEl = btn.closest("[data-set]");
     var setId = setEl.dataset.set;
     var nowPerf = performance.now();
-    if(ev.detail >= 2 || (ui.lastToggle && ui.lastToggle.setId === setId && (nowPerf - ui.lastToggle.perf) < 280)){
+    if(ui.lastToggle && ui.lastToggle.setId === setId && (ev.detail >= 2 || (nowPerf - ui.lastToggle.perf) < 280)){
       return;
     }
     var r = findSet(exEl.dataset.ex, setId, true);

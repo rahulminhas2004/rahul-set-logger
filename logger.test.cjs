@@ -1146,6 +1146,17 @@ check("arms get 28 sets and back 24 a week from week 1 on, using only arm exerci
   }
 });
 
+check("quick taps at one spot on two different sets both count", async p => {
+  await sets(p, [["10", "50"]]);
+  await p.selectOption("#sessSel", "arm1");
+  await row(p).locator('[data-f="reps"]').fill("10");
+  await row(p).locator('[data-f="weight"]').fill("8");
+  await row(p).locator(".chk").dispatchEvent("click", { detail:2 });
+  assert.match(await p.innerText("#setsV"), /^1 \//);
+  await row(p).locator(".chk").dispatchEvent("click", { detail:2 });
+  assert.match(await p.innerText("#setsV"), /^1 \//, "a double tap on one set still leaves it ticked");
+});
+
 check("every session runs from big lifts to small ones, with arms at the end", async p => {
   const shown = {};
   for (const day of ["mon", "tue", "wed", "arm1", "fri", "thu", "arm2"]) {
