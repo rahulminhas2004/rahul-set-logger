@@ -53,7 +53,13 @@ function check(title, run) {
 }
 
 check("blank, negative and fractional reps cannot complete a set", async p => {
-  for (const reps of ["", "-2", "2.5", "0"]) {
+  // Blank reps on an exercise with no suggested target cannot complete a set
+  const ext = exercise(p, "Two-leg extension").locator(".set").first();
+  await ext.locator('[data-f="weight"]').fill("50");
+  await ext.locator(".chk").click();
+  assert.match(await p.innerText("#setsV"), /^0 /);
+
+  for (const reps of ["-2", "2.5", "0"]) {
     await log(p,reps);
     assert.match(await p.innerText("#setsV"), /^0 /);
   }
@@ -176,7 +182,7 @@ check("deleting logged sets asks first and updates rest and volume",async p=>{
   assert.equal(await p.innerText("#volV"),"0 kg");
   assert.equal((await read(p)).books["1:tue"].restStart,null);
 });
-check("new day resets meals without moving an unfinished session or its meal notes",async p=>{
+check("new day resets meals and auto-saves yesterday's unfinished session with its meal notes",async p=>{
   await p.clock.setFixedTime(new Date("2026-02-10T12:00:00Z"));
   await tab(p,"meals");
   await p.locator(".mchk").first().click();
@@ -186,11 +192,9 @@ check("new day resets meals without moving an unfinished session or its meal not
   await log(p);
   await p.clock.setFixedTime(new Date("2026-02-11T12:00:00Z"));
   await p.reload();
+  assert.equal(await p.locator("#autoSaveToast").isVisible(), true);
   await tab(p,"meals");
   assert.equal(await p.locator(".meal.done").count(),0);
-  await tab(p,"summary");
-  assert.match(await p.innerText("#logPre"), /Extra oats/);
-  await p.click("#saveHist");
   const h=(await read(p)).history[0];
   assert.equal(h.dateKey,day);
   assert.equal(h.meals.breakfast.note,"Extra oats");
@@ -911,11 +915,21 @@ check("ticking a set with a blank weight logs the weight shown in the box", asyn
 });
 
 check("a warm-up weight is not offered for working sets", async p => {
+  // Exercise without suggested weight: warm-up 40 kg never leaks into working set 1
+  const ext = exercise(p, "Two-leg extension");
+  await ext.locator(".set").nth(0).locator(".n").click();
+  await ext.locator(".set").nth(0).locator('[data-f="reps"]').fill("10");
+  await ext.locator(".set").nth(0).locator('[data-f="weight"]').fill("40");
+  await ext.locator(".set").nth(0).locator(".chk").click();
+  assert.equal(await ext.locator(".set").nth(1).locator('[data-f="weight"]').getAttribute("placeholder"), "kg");
+  await ext.locator(".set").nth(1).locator('[data-f="reps"]').fill("10");
+  await ext.locator(".set").nth(1).locator(".chk").click();
+  assert.match(await p.innerText("#setsV"), /^0 /);
+
+  // Exercise with suggested 70 kg: warm-up 40 kg still leaves working set 1 at suggested 70, not 40
   await row(p, 0).locator(".n").click();
   await log(p, "10", "40", 0);
-  assert.equal(await row(p, 1).locator('[data-f="weight"]').getAttribute("placeholder"), "kg");
-  await log(p, "10", "", 1);
-  assert.match(await p.innerText("#setsV"), /^0 /);
+  assert.equal(await row(p, 1).locator('[data-f="weight"]').getAttribute("placeholder"), "70");
 });
 
 check("going back to week 1 gives new week totals, and earlier workouts count as history", async p => {
@@ -950,7 +964,7 @@ check("sessions done out of order still show the latest one as Last", async p =>
   assert.match(await p.locator(".note.hist").first().innerText(), /75 kg×10/);
 });
 
-check("a new day opens on the next session, but never leaves unsaved work", async p => {
+check("a new day opens on the next session, auto-saves yesterday's unfinished workout, and supports Undo", async p => {
   await at(p, "2026-06-02T10:00:00Z");
   await log(p, "10", "70", 0);
   await finish(p);
@@ -962,7 +976,14 @@ check("a new day opens on the next session, but never leaves unsaved work", asyn
 
   await at(p, "2026-06-04T10:00:00Z");
   await p.reload();
+  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "1thu");
+  assert.match(await p.innerText("#autoSaveToast"), /Arms & Demon Back/);
+  assert.equal((await read(p)).history.length, 2);
+
+  // Undo reverts the auto-save and restores yesterday's unfinished draft
+  await p.click("#undoAutoSave");
   assert.equal(await p.inputValue("#sessSel"), "armback");
+  assert.equal((await read(p)).history.length, 1);
   assert.match(await p.innerText(".banner.warn"), /not in History yet/);
   await p.click("#saveOld");
   await p.click("#saveHist");
@@ -1296,15 +1317,13 @@ check("a saved workout's second copy goes after four weeks, and History can stil
   await at(p, "2026-06-01T10:00:00Z");
   await log(p, "10", "70", 0);
   await finish(p);
-  await pick(p, 1, "push1");
-  await log(p, "10", "40", 0);
   await at(p, "2026-06-28T10:00:00Z");
   await p.reload();
-  assert.deepEqual(Object.keys((await read(p)).books).sort(), ["1:push1", "1:tue"]);
+  assert.deepEqual(Object.keys((await read(p)).books), ["1:tue"]);
   await at(p, "2026-06-29T10:00:00Z");
   await p.reload();
-  await log(p, "5", "BW", 3);
-  assert.deepEqual(Object.keys((await read(p)).books), ["1:push1"], "unsaved sets always stay");
+  await log(p, "5", "BW", 0);
+  assert.deepEqual(Object.keys((await read(p)).books), ["1:armback"], "unsaved sets always stay while 4-week-old saved book drops");
 
   await tab(p, "history");
   await p.click('[data-act="hedit"]');
@@ -1797,11 +1816,13 @@ check("ghost reps and weight carry from previous completed set and last session 
   assert.equal(await p.innerText("#volV"), "2,030 kg");
   await finish(p);
 
-  // Next week pulls matching set reps + weight as ghosts from last session for 1-tap ✓
+  // Next week prefills progressed rep target (10 -> 11) at 70 kg, and Repeat last reverts to exact 10 at 70 kg
   await at(p, "2026-06-08T10:00:00Z");
   await pick(p, 2, "tue");
-  assert.equal(await row(p, 0).locator('[data-f="reps"]').getAttribute("placeholder"), "10");
+  assert.equal(await row(p, 0).locator('[data-f="reps"]').getAttribute("placeholder"), "11");
   assert.equal(await row(p, 0).locator('[data-f="weight"]').getAttribute("placeholder"), "70");
+  await p.locator('[data-act="repeatlast"]').first().click();
+  assert.equal(await row(p, 0).locator('[data-f="reps"]').getAttribute("placeholder"), "10");
   await row(p, 0).locator(".chk").click();
   assert.equal(await p.innerText("#volV"), "700 kg");
 });
@@ -1830,25 +1851,31 @@ check("Copy last session fills both weights and reps into open sets without touc
 });
 
 check("compact steppers adjust reps by 1 and weight by 2.5 kg (compounds) or 1.25 kg (isolations), BW, and /side", async p => {
-  // Compound (Hack squat): ±1 reps, ±2.5 kg
+  // Compound with suggestion (Hack squat: suggested 70 kg, 8 reps): ±1 reps, ±2.5 kg start from suggested values
   const hack = exercise(p, "Hack squat");
   await hack.locator('[data-act="stepreps"][data-delta="1"]').click();
   await hack.locator('[data-act="stepreps"][data-delta="1"]').click();
-  assert.equal(await row(p, 0).locator('[data-f="reps"]').inputValue(), "9");
+  assert.equal(await row(p, 0).locator('[data-f="reps"]').inputValue(), "10");
   await hack.locator('[data-act="stepreps"][data-delta="-1"]').click();
-  assert.equal(await row(p, 0).locator('[data-f="reps"]').inputValue(), "8");
+  assert.equal(await row(p, 0).locator('[data-f="reps"]').inputValue(), "9");
 
   await hack.locator('[data-act="stepwt"][data-delta="1"]').click();
   await hack.locator('[data-act="stepwt"][data-delta="1"]').click();
-  assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "5");
+  assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "75");
   await hack.locator('[data-act="stepwt"][data-delta="-1"]').click();
-  assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "2.5");
+  assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "72.5");
 
-  // Isolation (Overhead rope extension on Push Day 1): ±1.25 kg
+  // Isolation with no suggestion (Two-leg extension): starts from rep-range min & 0 kg + 1.25
+  const ext = exercise(p, "Two-leg extension");
+  await ext.locator('[data-act="stepreps"][data-delta="1"]').click();
+  assert.equal(await ext.locator(".set").first().locator('[data-f="reps"]').inputValue(), "10");
+  await ext.locator('[data-act="stepwt"][data-delta="1"]').click();
+  assert.equal(await ext.locator(".set").first().locator('[data-f="weight"]').inputValue(), "1.25");
+
+  // Isolation (Overhead rope extension on Push Day 1): ±1.25 kg from suggested 12.5 kg
   await pick(p, 1, "push1");
   const oh = exercise(p, "Overhead rope extension");
   assert.equal(await oh.locator('[data-act="stepwt"][data-delta="1"]').innerText(), "+1.25");
-  await oh.locator(".set").first().locator('[data-f="weight"]').fill("12.5");
   await oh.locator('[data-act="stepwt"][data-delta="1"]').click();
   assert.equal(await oh.locator(".set").first().locator('[data-f="weight"]').inputValue(), "13.75");
 
@@ -1862,10 +1889,9 @@ check("compact steppers adjust reps by 1 and weight by 2.5 kg (compounds) or 1.2
   await pu.locator('[data-act="stepwt"][data-delta="-1"]').click();
   assert.equal(await pu.locator(".set").first().locator('[data-f="weight"]').inputValue(), "BW-2.5");
 
-  // Per-side (45-degree leg press on Lower Day 2): preserves /side suffix
+  // Per-side (45-degree leg press on Lower Day 2): starts from suggested 50/side and preserves /side suffix
   await pick(p, 1, "thu");
   const lp = exercise(p, "45-degree leg press");
-  await lp.locator(".set").first().locator('[data-f="weight"]').fill("50/side");
   await lp.locator('[data-act="stepwt"][data-delta="1"]').click();
   assert.equal(await lp.locator(".set").first().locator('[data-f="weight"]').inputValue(), "52.5/side");
 });
@@ -1954,6 +1980,298 @@ check("new day always opens on today's Workout tab while same-day reloads keep t
   assert.equal(await p.locator('[data-tab="workout"]').getAttribute("aria-current"), "page");
 });
 
+check("progressionCue prefills progressed weight and reps into grey placeholders with Repeat last toggle", async p => {
+  await at(p, "2026-06-01T10:00:00Z");
+  await pick(p, 1, "push1");
+  // Hit top of 8-12 rep range on all 3 sets of Incline DB press at 18 kg, and 8 strict BW dips on both sets
+  const inc = exercise(p, "Incline dumbbell press");
+  for (let i = 0; i < 3; i++) {
+    await inc.locator(".set").nth(i).locator('[data-f="reps"]').fill("12");
+    await inc.locator(".set").nth(i).locator('[data-f="weight"]').fill("18");
+    await inc.locator(".set").nth(i).locator(".chk").click();
+  }
+  const dip = exercise(p, "Bodyweight dip");
+  for (let i = 0; i < 2; i++) {
+    await dip.locator(".set").nth(i).locator('[data-f="reps"]').fill("8");
+    await dip.locator(".set").nth(i).locator('[data-f="weight"]').fill("BW");
+    await dip.locator(".set").nth(i).locator(".chk").click();
+  }
+  await finish(p);
 
+  // Week 2: Incline DB press prefills 20.5 kg and 8 reps; Dip prefills BW+2.5 and 4 reps
+  await at(p, "2026-06-08T10:00:00Z");
+  await pick(p, 2, "push1");
+  const inc2 = exercise(p, "Incline dumbbell press");
+  assert.equal(await inc2.locator(".set").nth(0).locator('[data-f="weight"]').getAttribute("placeholder"), "20.5");
+  assert.equal(await inc2.locator(".set").nth(0).locator('[data-f="reps"]').getAttribute("placeholder"), "8");
 
+  // Repeat last chip switches placeholders back to 18 kg × 12, and toggling back restores 20.5 kg × 8
+  const repBtn = inc2.locator('[data-act="repeatlast"]');
+  assert.match(await repBtn.innerText(), /Repeat last \(18 kg\)/);
+  await repBtn.click();
+  assert.equal(await inc2.locator(".set").nth(0).locator('[data-f="weight"]').getAttribute("placeholder"), "18");
+  assert.equal(await inc2.locator(".set").nth(0).locator('[data-f="reps"]').getAttribute("placeholder"), "12");
+  await repBtn.click();
+  assert.equal(await inc2.locator(".set").nth(0).locator('[data-f="weight"]').getAttribute("placeholder"), "20.5");
+  await inc2.locator(".set").nth(0).locator(".chk").click();
+  assert.equal(await inc2.locator(".set").nth(0).locator('[data-f="weight"]').inputValue(), "20.5");
+  assert.equal(await inc2.locator(".set").nth(0).locator('[data-f="reps"]').inputValue(), "8");
 
+  // Bodyweight dip prefills BW+2.5 × 4 and logs in 1 tap
+  const dip2 = exercise(p, "Bodyweight dip");
+  assert.equal(await dip2.locator(".set").nth(0).locator('[data-f="weight"]').getAttribute("placeholder"), "BW+2.5");
+  assert.equal(await dip2.locator(".set").nth(0).locator('[data-f="reps"]').getAttribute("placeholder"), "4");
+  await dip2.locator(".set").nth(0).locator(".chk").click();
+  assert.equal(await dip2.locator(".set").nth(0).locator('[data-f="weight"]').inputValue(), "BW+2.5");
+  assert.equal(await dip2.locator(".set").nth(0).locator('[data-f="reps"]').inputValue(), "4");
+});
+
+check("ticking a later set never shifts earlier rows or lets a quick second tap hit the stepper bar", async p => {
+  const hack = exercise(p, "Hack squat");
+  const pos = () => p.evaluate(() => {
+    const sets = Array.from(document.querySelectorAll("section.ex")[0].querySelectorAll(".set"));
+    return sets.map(el => el.getBoundingClientRect().top + window.scrollY);
+  });
+  const beforeY = await pos();
+  const chk1Box = await hack.locator(".set").nth(1).locator(".chk").boundingBox();
+
+  // Tick set 2 while set 1 is still open
+  await p.mouse.click(chk1Box.x + chk1Box.width / 2, chk1Box.y + chk1Box.height / 2);
+  const afterY = await pos();
+  assert.ok(Math.abs(afterY[0] - beforeY[0]) < 1, `Set 1 shifted by ${afterY[0] - beforeY[0]}px`);
+  assert.ok(Math.abs(afterY[1] - beforeY[1]) < 1, `Set 2 shifted by ${afterY[1] - beforeY[1]}px`);
+
+  // Stepper bar stays anchored below all 3 set rows (never jumps between set 1 and set 2)
+  const set2After = await hack.locator(".set").nth(2).boundingBox();
+  const stepBox = await hack.locator(".step-bar").boundingBox();
+  assert.ok(stepBox.y >= set2After.y + set2After.height - 1, "stepper bar must stay anchored below all set rows");
+
+  // Rapid second tap (~100 ms later) at the same coordinates cannot write anything into set 1
+  await p.waitForTimeout(100);
+  await p.mouse.click(chk1Box.x + chk1Box.width / 2, chk1Box.y + chk1Box.height / 2);
+  assert.equal(await hack.locator(".set").nth(0).locator('[data-f="weight"]').inputValue(), "");
+  assert.equal(await hack.locator(".set").nth(0).locator('[data-f="reps"]').inputValue(), "");
+});
+
+check("first-session suggested weights and reps prefill into grey placeholders and seed steppers", async p => {
+  await pick(p, 1, "push1");
+  const inc = exercise(p, "Incline dumbbell press");
+  assert.equal(await inc.locator(".set").nth(0).locator('[data-f="weight"]').getAttribute("placeholder"), "18");
+  assert.equal(await inc.locator(".set").nth(0).locator('[data-f="reps"]').getAttribute("placeholder"), "10");
+  // Single tap on ✓ logs 18 kg × 10 with zero typing
+  await inc.locator(".set").nth(0).locator(".chk").click();
+  assert.equal(await p.innerText("#volV"), "180 kg");
+
+  const oh = exercise(p, "Overhead rope extension");
+  assert.equal(await oh.locator(".set").nth(0).locator('[data-f="weight"]').getAttribute("placeholder"), "12.5");
+  assert.equal(await oh.locator(".set").nth(0).locator('[data-f="reps"]').getAttribute("placeholder"), "15");
+
+  await pick(p, 1, "pull1");
+  const sa = exercise(p, "Single-arm cable pushdown");
+  assert.equal(await sa.locator(".set").nth(0).locator('[data-f="weight"]').getAttribute("placeholder"), "7.5");
+  assert.equal(await sa.locator(".set").nth(0).locator('[data-f="reps"]').getAttribute("placeholder"), "10");
+  const rc = exercise(p, "Reverse crunch");
+  assert.equal(await rc.locator(".set").nth(0).locator('[data-f="weight"]').getAttribute("placeholder"), "BW");
+  assert.equal(await rc.locator(".set").nth(0).locator('[data-f="reps"]').getAttribute("placeholder"), "15");
+
+  await pick(p, 1, "thu");
+  const lp = exercise(p, "45-degree leg press");
+  assert.equal(await lp.locator(".set").nth(0).locator('[data-f="weight"]').getAttribute("placeholder"), "50/side");
+  assert.equal(await lp.locator(".set").nth(0).locator('[data-f="reps"]').getAttribute("placeholder"), "8");
+});
+
+test("rest-done flash triggers even when returning >10 s late and Wake Lock stays active across full workout", async t => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  await p.clock.install({ time: new Date("2026-06-01T10:00:00Z") });
+  await p.addInitScript(() => {
+    window.__wl = { requests: 0, releases: 0, active: false };
+    window.__vis = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => window.__vis
+    });
+    Object.defineProperty(navigator, "wakeLock", {
+      configurable: true,
+      value: {
+        request: () => {
+          window.__wl.requests++;
+          window.__wl.active = true;
+          const listeners = [];
+          return Promise.resolve({
+            addEventListener: (ev, fn) => { if (ev === "release") listeners.push(fn); },
+            release: () => {
+              window.__wl.releases++;
+              window.__wl.active = false;
+              listeners.forEach(fn => fn());
+              return Promise.resolve();
+            }
+          });
+        }
+      }
+    });
+  });
+
+  await p.goto(url);
+  await p.waitForFunction(() => window.__wl.requests >= 1 && window.__wl.active === true);
+  assert.equal(await p.evaluate(() => window.__wl.active), true, "Wake Lock should activate for entire active workout before any rest timer");
+
+  // Log set 1 (2-3 min rest target -> min 120s, max 180s), then background the app
+  await row(p, 0).locator(".chk").click();
+  await p.evaluate(() => { window.__vis = "hidden"; document.dispatchEvent(new Event("visibilitychange")); });
+  await p.waitForFunction(() => window.__wl.active === false);
+
+  // Advance 160 s (40 s past 120 s min rest — well past the old +10 s cutoff!) and return
+  await p.clock.setFixedTime(new Date("2026-06-01T10:02:40Z"));
+  await p.evaluate(() => { window.__vis = "visible"; document.dispatchEvent(new Event("visibilitychange")); });
+  await p.waitForFunction(() => window.__wl.active === true && window.__wl.requests >= 2);
+  assert.equal(await p.locator("body.rest-flash").count(), 1, "rest-done flash must fire even when returning >10s past min rest");
+  assert.equal(await p.innerText("#restL"), "Rest · ready");
+
+  // Advance past max rest (180 s): clear "Rest done · restart" label
+  await p.clock.setFixedTime(new Date("2026-06-01T10:03:02Z"));
+  await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  assert.equal(await p.innerText("#restL"), "Rest done · restart");
+  assert.deepEqual(errors, []);
+});
+
+check("warm-up adds a dedicated extra row above working sets without reducing planned working sets", async p => {
+  await pick(p, 1, "push1");
+  assert.equal(await p.innerText("#setsV"), "0 / 18");
+  const inc = exercise(p, "Incline dumbbell press");
+  assert.equal(await inc.locator(".ex-badge").innerText(), "0 / 3");
+
+  // Explicit + Warm-up inserts a W row above the 3 planned working sets
+  await inc.locator('[data-act="addwu"]').click();
+  assert.equal(await inc.locator(".set").count(), 4);
+  assert.equal(await inc.locator(".set").nth(0).locator(".n").innerText(), "W");
+  assert.equal(await inc.locator(".set").nth(1).locator(".n").innerText(), "1");
+  assert.equal(await inc.locator(".ex-badge").innerText(), "0 / 3");
+  assert.equal(await p.innerText("#setsV"), "0 / 18");
+
+  // Tapping set number on Seated shoulder press (2 planned sets) to mark W preserves 2 planned working sets & 18 total
+  const sp = exercise(p, "Seated shoulder press");
+  assert.equal(await sp.locator(".ex-badge").innerText(), "0 / 2");
+  await sp.locator(".set").nth(0).locator(".n").click();
+  assert.equal(await sp.locator(".set").nth(0).locator(".n").innerText(), "W");
+  assert.equal(await sp.locator(".set").count(), 3);
+  assert.equal(await sp.locator(".ex-badge").innerText(), "0 / 2");
+  assert.equal(await p.innerText("#setsV"), "0 / 18");
+
+  // Cycling W -> D -> 1 cleans up the untouched replacement working row cleanly
+  await sp.locator(".set").nth(0).locator(".n").click();
+  assert.equal(await sp.locator(".set").nth(0).locator(".n").innerText(), "D");
+  assert.equal(await sp.locator(".set").count(), 2);
+  await sp.locator(".set").nth(0).locator(".n").click();
+  assert.equal(await sp.locator(".set").nth(0).locator(".n").innerText(), "1");
+  assert.equal(await sp.locator(".set").count(), 2);
+});
+
+check("auto-save yesterday's unfinished workout on a new day opens today immediately with Undo and Dismiss", async p => {
+  await at(p, "2026-06-01T10:00:00Z");
+  await pick(p, 1, "push1");
+  await row(p, 0).locator(".chk").click();
+  await row(p, 1).locator(".chk").click();
+
+  // Open next day without having tapped Finish
+  await at(p, "2026-06-02T09:00:00Z");
+  await p.reload();
+  assert.equal(await p.locator('[data-tab="workout"]').getAttribute("aria-current"), "page");
+  assert.equal(await where(p), "1pull1");
+  assert.match(await p.innerText("#autoSaveToast"), /Saved yesterday.*Push Day 1/);
+  assert.equal((await read(p)).history.length, 1);
+  assert.equal((await read(p)).history[0].totals.done, 2);
+
+  // Dismiss button hides toast while keeping auto-saved History
+  await p.click("#dismissAutoSave");
+  assert.equal(await p.locator("#autoSaveToast").count(), 0);
+  assert.equal((await read(p)).history.length, 1);
+});
+
+test("iPhone Safari polish: 16px selects/textareas, >=44px secondary tap targets, empty History copy, and storage.persist()", async t => {
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  p.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+  await p.addInitScript(() => {
+    window.__persistCalls = 0;
+    Object.defineProperty(navigator, "storage", {
+      configurable: true,
+      value: { persist: () => { window.__persistCalls++; return Promise.resolve(true); } }
+    });
+  });
+
+  await p.goto(url);
+  assert.equal(await p.evaluate(() => window.__persistCalls), 1, "navigator.storage.persist() should be called once on startup");
+
+  // Updated empty History copy reflects direct save on Finish
+  await tab(p, "history");
+  const emptyTxt = await p.innerText(".empty");
+  assert.match(emptyTxt, /tap Finish to save it directly to History/i);
+
+  // Create history on Push Day 1 so Week 2 has Copy last session + Repeat last chips alongside BW chips
+  await tab(p, "workout");
+  await pick(p, 1, "push1");
+  const inc1 = exercise(p, "Incline dumbbell press");
+  for (let i = 0; i < 3; i++) {
+    await inc1.locator(".set").nth(i).locator('[data-f="reps"]').fill("12");
+    await inc1.locator(".set").nth(i).locator('[data-f="weight"]').fill("18");
+    await inc1.locator(".set").nth(i).locator(".chk").click();
+  }
+  await finish(p);
+  await tab(p, "workout");
+  await pick(p, 2, "push1");
+
+  // Enable RIR to check .rir-sel font-size too
+  await p.click("#settingsBtn");
+  await p.locator('[data-act="pref"][data-k="showRir"]').click();
+  await p.click('[data-act="closemodal"]');
+
+  for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 430, height: 932 }]) {
+    await p.setViewportSize(vp);
+    await tab(p, "workout");
+    const wkCheck = await p.evaluate(() => {
+      const fs = sel => getComputedStyle(document.querySelector(sel)).fontSize;
+      const h = sel => document.querySelector(sel)?.getBoundingClientRect().height || 0;
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        weekFs: fs("#weekSel"),
+        sessFs: fs("#sessSel"),
+        rirFs: fs(".rir-sel"),
+        copyH: h('[data-act="copylast"]'),
+        repeatH: h('[data-act="repeatlast"]'),
+        bwChipH: h('[data-act="setw"]'),
+        addWuH: h('[data-act="addwu"]'),
+        addSetH: h('[data-act="addset"]'),
+        swapH: h('[data-act="openswap"]'),
+        rmSetH: h('[data-act="rmset"]'),
+        summaryH: h(".ex summary")
+      };
+    });
+    assert.equal(wkCheck.overflow, false, `Workout overflow at ${vp.width}px`);
+    assert.equal(wkCheck.weekFs, "16px");
+    assert.equal(wkCheck.sessFs, "16px");
+    assert.equal(wkCheck.rirFs, "16px");
+    for (const [k, v] of Object.entries(wkCheck)) {
+      if (k.endsWith("H")) assert.ok(v >= 44, `${k} = ${v} < 44 at ${vp.width}px`);
+    }
+
+    await tab(p, "meals");
+    const mealCheck = await p.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+      taFs: getComputedStyle(document.querySelector(".meal textarea")).fontSize,
+      prevH: document.querySelector("#mealPrev").getBoundingClientRect().height,
+      nextH: document.querySelector("#mealNext").getBoundingClientRect().height,
+      bwSaveH: document.querySelector("#bwSaveBtn").getBoundingClientRect().height
+    }));
+    assert.equal(mealCheck.overflow, false, `Meals overflow at ${vp.width}px`);
+    assert.equal(mealCheck.taFs, "16px");
+    assert.ok(mealCheck.prevH >= 44 && mealCheck.nextH >= 44 && mealCheck.bwSaveH >= 44, `Meals button < 44 at ${vp.width}px`);
+  }
+  assert.deepEqual(errors, []);
+});
