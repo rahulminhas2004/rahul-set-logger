@@ -81,7 +81,7 @@ check("kg, decimal commas, corrections, reload and repeated saves", async p => {
   assert.equal((await read(p)).history[0].totals.volume,125);
 });
 check("BW sets and timed carries exclude body mass and seconds from kg volume", async p => {
-  await p.selectOption("#sessSel","pull");
+  await p.selectOption("#sessSel","pull1");
   await log(p,"4","");
   await log(p,"4","BW+2.5",1);
   assert.equal(await p.innerText("#volV"),"10 kg");
@@ -111,9 +111,9 @@ check("undo resets the last timer and rebuilds rest intervals", async p => {
   await p.clock.setFixedTime(start+150000);
   await log(p,"8","50",2);
   await row(p,1).locator(".chk").click();
-  assert.equal((await read(p)).books["1:tue"].exercises[0].sets[2].restBefore,120); // capped at the 2 min target
+  assert.equal((await read(p)).books["1:tue"].exercises[0].sets[2].restBefore,150); // within the 2-3 min rest window
   await row(p,2).locator(".chk").click();
-  assert.equal(await p.innerText("#restV"), "2:00");
+  assert.equal(await p.innerText("#restV"), "2:30");
   await row(p,0).locator(".chk").click();
   assert.equal((await read(p)).books["1:tue"].lastDoneAt,null);
 });
@@ -259,7 +259,7 @@ check("small screens fit all days and tabs, and open form notes survive completi
   await p.locator(".ex summary").first().click();
   await log(p);
   assert.equal(await p.locator(".ex details[open]").count(),1);
-  for(const day of ["pull","tue","push","arm1","both","thu","arm2"]){
+  for(const day of ["push1","pull1","tue","armback","thu","push2","pull2"]){
     await p.selectOption("#sessSel",day);
     assert.ok(await p.locator(".ex").count()>=3);
     assert.ok(await p.evaluate(()=>document.body.scrollWidth<=innerWidth));
@@ -270,7 +270,7 @@ check("small screens fit all days and tabs, and open form notes survive completi
   }
 });
 check("assistance never subtracts from volume and separate weeks keep independent drafts",async p=>{
-  await p.selectOption("#sessSel","both");
+  await p.selectOption("#sessSel","armback");
   await log(p,"8","BW-10");
   await log(p,"4","+2,5",1);
   assert.equal(await p.innerText("#volV"),"10 kg");
@@ -435,9 +435,9 @@ check("viewing weeks does not lock drafts and renamed exercises keep BW and time
   const st = await read(p);
   assert.equal(st?.books?.["4:thu"], undefined);
 
-  // Log BW pull-up on Mon and Farmer carry on Lower Day 2
+  // Log BW pull-up on Pull Day 1 and Farmer carry on Lower Day 2
   await p.selectOption("#weekSel", "1");
-  await p.selectOption("#sessSel", "pull");
+  await p.selectOption("#sessSel", "pull1");
   await log(p, "5", "", 0);
   await p.selectOption("#sessSel", "thu");
   await log(p, "30", "20", 13);
@@ -451,10 +451,10 @@ check("viewing weeks does not lock drafts and renamed exercises keep BW and time
     await route.fulfill({ response: resp, body: html });
   });
   await p.reload();
-  // Sat carry must still count 0 kg volume (not 600 kg)
+  // Lower Day 2 carry must still count 0 kg volume (not 600 kg)
   assert.equal(await p.innerText("#volV"), "0 kg");
-  // Mon pull-up must still be valid BW
-  await p.selectOption("#sessSel", "pull");
+  // Pull Day 1 pull-up must still be valid BW
+  await p.selectOption("#sessSel", "pull1");
   assert.equal(await p.locator(".set.invalid").count(), 0);
   assert.match(await p.innerText("#setsV"), /^1 \//);
 });
@@ -472,7 +472,7 @@ check("resetting the rest timer updates the recorded restBefore on the next set"
   assert.match(await p.locator(".restrec").first().innerText(), /1:00/);
 });
 
-check("the rest timer stops at the target so the next set's lifting time is not counted", async p => {
+check("the rest timer alerts at the minimum target and stops at the upper target", async p => {
   const start = Date.parse("2026-05-01T10:00:00Z");
   const at = sec => p.clock.setFixedTime(start + sec * 1000);
   const shows = (time, label) => p.waitForFunction(([v, l]) =>
@@ -483,42 +483,46 @@ check("the rest timer stops at the target so the next set's lifting time is not 
   await at(119);
   await shows("1:59", "Rest · tap to reset");
   await at(120);
-  await shows("2:00", "Rest done · restart");
+  await shows("2:00", "Rest · ready");
   assert.equal(await p.locator("body.rest-flash").count(), 1);
   await at(165);
+  await shows("2:45", "Rest · ready");
+  await at(225);
   await p.waitForTimeout(1100);
-  await shows("2:00", "Rest done · restart");
+  await shows("3:00", "Rest done · restart");
   await p.reload();
-  await shows("2:00", "Rest done · restart");
+  await shows("3:00", "Rest done · restart");
 
-  // Ticked 45 s after the timer stopped: only the rest is recorded.
+  // Ticked 45 s after the upper target stopped: only the 3:00 rest is recorded.
   await log(p, "10", "50", 1);
   await shows("0:00", "Rest · tap to reset");
-  assert.equal((await sets(0))[1].restBefore, 120);
+  assert.equal((await sets(0))[1].restBefore, 180);
 
   // Starting early keeps the shorter rest.
-  await at(165 + 80);
+  await at(225 + 80);
   await log(p, "10", "50", 2);
   assert.equal((await sets(0))[2].restBefore, 80);
 
-  // The leg curl rests 90 s, but the rest before it follows the hack squat.
-  await at(245 + 200);
+  // The leg curl rests 90-120 s, but the rest before it follows the hack squat (max 180 s).
+  await at(305 + 200);
   await log(p, "12", "45", 5);
-  assert.equal((await sets(2))[0].restBefore, 120);
-  await at(445 + 200);
-  await shows("1:30", "Rest done · restart");
+  assert.equal((await sets(2))[0].restBefore, 180);
+  await at(505 + 90);
+  await shows("1:30", "Rest · ready");
+  await at(505 + 200);
+  await shows("2:00", "Rest done · restart");
 
-  // A tap after it stops gives a second rest, which stops the same way.
+  // A tap after it stops gives a second rest, which stops at 2:00 the same way.
   await p.click("#restStat");
   await shows("0:00", "Rest · tap to reset");
-  await at(645 + 300);
-  await shows("1:30", "Rest done · restart");
+  await at(705 + 300);
+  await shows("2:00", "Rest done · restart");
   await log(p, "12", "45", 6);
-  assert.equal((await sets(2))[1].restBefore, 90);
+  assert.equal((await sets(2))[1].restBefore, 120);
 
   // Lifting still counts towards the workout's active time.
   await tab(p, "summary");
-  assert.equal(await p.innerText("#elapsedV"), "15:45");
+  assert.equal(await p.innerText("#elapsedV"), "16:45");
 });
 
 check("unticked filled-in sets show a warning in Summary", async p => {
@@ -637,15 +641,15 @@ check("Enter navigation, preserved custom exercise draft, double-tap guard, a11y
   assert.match(aria, /Rest timer \d+:\d\d/);
 });
 
-test("fresh device opens on Pull Day whatever the weekday", async t => {
+test("fresh device opens on Push Day 1 whatever the weekday", async t => {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true });
   t.after(() => context.close());
   const p = await context.newPage();
   await p.clock.setFixedTime(new Date("2026-04-08T12:00:00")); // Wednesday
   await p.goto(url);
-  assert.equal(await p.inputValue("#sessSel"), "pull");
+  assert.equal(await p.inputValue("#sessSel"), "push1");
   assert.deepEqual(await p.locator("#sessSel option").allInnerTexts(),
-    ["Pull Day", "Lower Day 1", "Push Day", "Arms Day 1", "Push & Pull Day", "Lower Day 2", "Arms Day 2"]);
+    ["Push Day 1", "Pull Day 1", "Lower Day 1", "Arms & Demon Back", "Lower Day 2", "Push Day 2", "Pull Day 2"]);
 });
 
 check("quick-fill weight chip populates remaining sets and History Progress shows delta", async p => {
@@ -803,18 +807,18 @@ async function sets(p, list, from=0) {
 
 check("assisted reps never beat strict ones, and weighted sets do", async p => {
   await at(p, "2026-06-01T10:00:00Z");
-  await pick(p, 1, "pull");
+  await pick(p, 1, "pull1");
   await sets(p, [["5","BW"],["5","BW"],["5","BW"],["5","BW"]]);
   await finish(p);
 
   await at(p, "2026-06-08T10:00:00Z");
-  await pick(p, 2, "pull");
+  await pick(p, 2, "pull1");
   await sets(p, [["8","BW-20"],["8","BW-20"],["8","BW-20"],["8","BW-20"]]);
   assert.equal(await p.locator(".pr-pill").count(), 0);
   await finish(p);
 
   await at(p, "2026-06-15T10:00:00Z");
-  await pick(p, 3, "pull");
+  await pick(p, 3, "pull1");
   assert.match(await p.locator(".prog-cue").first().innerText(), /BW-17\.5 kg/);
   await sets(p, [["5","BW+5"],["5","BW+5"]]);
   assert.equal(await p.locator(".pr-pill").count(), 1, "one record per exercise, not one per set");
@@ -822,7 +826,7 @@ check("assisted reps never beat strict ones, and weighted sets do", async p => {
 
 check("assisted machine numbers count as help, so less help is progress", async p => {
   await at(p, "2026-06-01T10:00:00Z");
-  await pick(p, 1, "pull");
+  await pick(p, 1, "pull1");
   const swap = async () => {
     await p.locator('[data-act="openswap"]').first().click();
     await p.locator('[data-act="doswap"]', { hasText: "Assisted pull-up machine" }).click();
@@ -834,7 +838,7 @@ check("assisted machine numbers count as help, so less help is progress", async 
   assert.match(await p.innerText(".hitem"), /BW-30×5/);
 
   await at(p, "2026-06-08T10:00:00Z");
-  await pick(p, 2, "pull");
+  await pick(p, 2, "pull1");
   await swap();
   assert.match(await p.locator(".prog-cue").first().innerText(), /BW-27\.5 kg/);
   await log(p, "5", "40", 0);
@@ -884,7 +888,7 @@ check("a mid-exercise swap keeps ticked sets under the exercise they were done o
 });
 
 check("weight shortcuts never change a ticked set", async p => {
-  await pick(p, 1, "pull");
+  await pick(p, 1, "pull1");
   await sets(p, [["5","BW"],["5","BW"],["5","BW"]]);
   await exercise(p, "pull-up").getByRole("button", { name: "+5", exact: true }).click();
   assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "BW");
@@ -899,7 +903,7 @@ check("ticking a set with a blank weight logs the weight shown in the box", asyn
   assert.equal(await row(p, 1).locator('[data-f="weight"]').getAttribute("placeholder"), "70");
   await log(p, "9", "", 1);
   assert.equal(await p.innerText("#volV"), "1,330 kg");
-  await pick(p, 1, "pull");
+  await pick(p, 1, "pull1");
   await log(p, "5", "+5", 0);
   await log(p, "5", "", 1);
   await tab(p, "summary");
@@ -915,8 +919,8 @@ check("a warm-up weight is not offered for working sets", async p => {
 });
 
 check("going back to week 1 gives new week totals, and earlier workouts count as history", async p => {
-  const press = (reps, kg) => log(p, reps, kg, 3);
-  for (const [day, week, session, kg] of [["01", 1, "pull", "20"], ["20", 8, "pull", "30"], ["25", 8, "arm2", "40"]]) {
+  const press = (reps, kg) => log(p, reps, kg, 0);
+  for (const [day, week, session, kg] of [["01", 1, "push1", "20"], ["20", 8, "push1", "30"], ["25", 8, "pull2", "40"]]) {
     await at(p, (week === 1 ? "2026-06-" : "2026-07-")+day+"T10:00:00Z");
     await pick(p, week, session);
     await press("10", kg);
@@ -924,8 +928,8 @@ check("going back to week 1 gives new week totals, and earlier workouts count as
   }
   await at(p, "2026-07-28T10:00:00Z");
   await p.reload();
-  assert.equal(await where(p), "9pull");
-  await pick(p, 1, "pull");
+  assert.equal(await where(p), "9push1");
+  await pick(p, 1, "push1");
   assert.match(await p.innerText("#setsV"), /^0 \//);
   assert.match(await p.locator(".note.hist").first().innerText(), /30 kg×10/);
   await press("10", "25");
@@ -952,26 +956,26 @@ check("a new day opens on the next session, but never leaves unsaved work", asyn
   await finish(p);
   await at(p, "2026-06-03T10:00:00Z");
   await p.reload();
-  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "1push");
+  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "1armback");
   assert.equal(await p.isVisible("#sessionBar"), true);
   await log(p, "5", "BW", 0);
 
   await at(p, "2026-06-04T10:00:00Z");
   await p.reload();
-  assert.equal(await p.inputValue("#sessSel"), "push");
+  assert.equal(await p.inputValue("#sessSel"), "armback");
   assert.match(await p.innerText(".banner.warn"), /not in History yet/);
   await p.click("#saveOld");
   await p.click("#saveHist");
-  assert.match(await p.innerText(".hitem"), /Wed 3 Jun · Push Day/);
+  assert.match(await p.innerText(".hitem"), /Wed 3 Jun · Arms & Demon Back/);
 
   await at(p, "2026-06-09T10:00:00Z");
   await p.reload();
-  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "1arm1", "missed days do not skip a session");
+  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "1thu", "missed days do not skip a session");
 });
 
-check("a session already done out of order is passed over, and Arms Day 2 leads to the next week", async p => {
+check("a session already done out of order is passed over, and Pull Day 2 leads to the next week", async p => {
   const now = () => Promise.all([p.inputValue("#weekSel"), p.inputValue("#sessSel")]).then(v => v.join(""));
-  for (const [day, session] of [["01", "both"], ["02", "thu"]]) {
+  for (const [day, session] of [["01", "push2"], ["02", "thu"]]) {
     await at(p, "2026-06-"+day+"T10:00:00Z");
     await pick(p, 1, session);
     await log(p, "10", "20", 3);
@@ -979,12 +983,12 @@ check("a session already done out of order is passed over, and Arms Day 2 leads 
   }
   await at(p, "2026-06-03T10:00:00Z");
   await p.reload();
-  assert.equal(await now(), "1arm2");
-  await log(p, "10", "20", 3);
+  assert.equal(await now(), "1pull2");
+  await log(p, "10", "20", 4);
   await finish(p);
   await at(p, "2026-06-07T10:00:00Z");
   await p.reload();
-  assert.equal(await now(), "2pull");
+  assert.equal(await now(), "2push1");
 });
 
 check("an old saved workout can be edited from History or replaced with a new one", async p => {
@@ -1208,8 +1212,8 @@ check("small phones show the whole title, and the activity grid fits", async p =
 check("arms get 28 sets and back 24 a week from week 1 on, with the versions he does as the main ones", async p => {
   const w = await p.evaluate(() => DATA.S.flatMap(s => s.exercises)
     .reduce((t, d) => ({ ...t, [d.muscles[0]]:(t[d.muscles[0]]||0) + d.sets }), {}));
-  assert.deepEqual(w, { Biceps:28, Triceps:28, Back:24, Chest:13, Shoulders:12, Quads:10, Hamstrings:8, Glutes:2, Calves:6, Abs:10 });
-  // His original plan, with the versions he does as main exercises and the original ones as their swaps.
+  assert.deepEqual(w, { Biceps:28, Triceps:28, Back:24, Chest:13, Shoulders:14, Quads:10, Hamstrings:8, Glutes:2, Calves:6, Abs:10 });
+  // His original 28 exercises only (zero new exercises), with his preferred mains and original swaps.
   const trained = await p.evaluate(() => [...new Set(DATA.S.flatMap(s => s.exercises).filter(d => d.sets).map(d => d.name))].sort());
   assert.deepEqual(trained, ["45-degree leg press", "Barbell Romanian deadlift", "Bodyweight chin-up", "Bodyweight dip", "Bodyweight dip (controlled)", "Bodyweight pull-up",
     "Close neutral chest-supported row", "Dumbbell hammer curl", "Dumbbell lateral raise", "Farmer carry", "Hack squat",
@@ -1226,17 +1230,17 @@ check("arms get 28 sets and back 24 a week from week 1 on, with the versions he 
   assert.equal(swaps["Dumbbell lateral raise"], "Cable lateral raise (per side)");
 
   for (const week of [1, 2, 9, 30]) {
-    await pick(p, week, "pull");
+    await pick(p, week, "pull1");
     assert.equal(await exercise(p, "Incline dumbbell curl").locator(".set").count(), 4);
-    assert.match(await p.innerText("#weekNote"), week === 1 ? /elbows can adjust/ : /to about failure/);
+    assert.match(await p.innerText("#weekNote"), /max sets from Week 1/i);
   }
 });
 
 check("quick taps at one spot on two different sets both count", async p => {
   await sets(p, [["10", "50"]]);
-  await p.selectOption("#sessSel", "arm1");
-  await row(p).locator('[data-f="reps"]').fill("10");
-  await row(p).locator('[data-f="weight"]').fill("8");
+  await p.selectOption("#sessSel", "armback");
+  await row(p).locator('[data-f="reps"]').fill("6");
+  await row(p).locator('[data-f="weight"]').fill("BW");
   await row(p).locator(".chk").dispatchEvent("click", { detail:2 });
   assert.match(await p.innerText("#setsV"), /^1 \//);
   await row(p).locator(".chk").dispatchEvent("click", { detail:2 });
@@ -1245,36 +1249,36 @@ check("quick taps at one spot on two different sets both count", async p => {
 
 check("every session runs from big lifts to small ones, with arms at the end", async p => {
   const shown = {};
-  for (const day of ["pull", "tue", "push", "arm1", "both", "thu", "arm2"]) {
+  for (const day of ["push1", "pull1", "tue", "armback", "thu", "push2", "pull2"]) {
     await pick(p, 1, day);
     shown[day] = await names(p);
   }
   const lift = n => shown[n].map(x => x.replace(/ \(.*|Bodyweight | or light.*/g, ""));
-  assert.deepEqual(lift("pull"), ["pull-up", "Close neutral chest-supported row", "Wider chest-supported row", "Reverse pec deck", "Incline dumbbell curl", "Machine preacher curl"]);
-  assert.deepEqual(lift("tue"), ["Hack squat", "Supported reverse lunge", "Seated two-leg curl", "Two-leg extension", "Seated calf raise", "Dumbbell hammer curl", "Single-arm cable pushdown"]);
-  assert.deepEqual(lift("push"), ["Incline dumbbell press", "Machine chest press", "dip", "Seated shoulder press", "Pec deck", "Dumbbell lateral raise", "Overhead rope extension"]);
-  assert.deepEqual(lift("arm1"), ["Incline dumbbell curl", "Single-arm cable pushdown", "Kneeling cable crunch", "Reverse crunch"]);
-  assert.deepEqual(lift("both"), ["chin-up", "pull-up", "dip", "Close neutral chest-supported row", "Dumbbell lateral raise", "Reverse pec deck", "Dumbbell hammer curl", "Overhead rope extension"]);
-  assert.deepEqual(lift("thu"), ["Barbell Romanian deadlift", "45-degree leg press", "Machine hip thrust", "Seated two-leg curl", "Seated calf raise", "Farmer carry", "Single-arm cable pushdown", "Incline dumbbell curl"]);
-  assert.deepEqual(lift("arm2"), ["Machine preacher curl", "Single-arm cable pushdown", "Overhead rope extension", "Kneeling cable crunch"]);
+  assert.deepEqual(lift("push1"), ["Incline dumbbell press", "dip", "Seated shoulder press", "Dumbbell lateral raise", "Overhead rope extension", "Machine preacher curl"]);
+  assert.deepEqual(lift("pull1"), ["pull-up", "Close neutral chest-supported row", "Reverse pec deck", "Reverse crunch", "Incline dumbbell curl", "Single-arm cable pushdown"]);
+  assert.deepEqual(lift("tue"), ["Hack squat", "Supported reverse lunge", "Seated two-leg curl", "Two-leg extension", "Seated calf raise", "Dumbbell hammer curl", "Overhead rope extension"]);
+  assert.deepEqual(lift("armback"), ["chin-up", "Wider chest-supported row", "Reverse pec deck", "Kneeling cable crunch", "Incline dumbbell curl", "Machine preacher curl", "Overhead rope extension", "Single-arm cable pushdown"]);
+  assert.deepEqual(lift("thu"), ["Barbell Romanian deadlift", "45-degree leg press", "Machine hip thrust", "Seated two-leg curl", "Seated calf raise", "Farmer carry", "Dumbbell hammer curl", "Single-arm cable pushdown"]);
+  assert.deepEqual(lift("push2"), ["Machine chest press", "dip", "Pec deck", "Dumbbell lateral raise", "Overhead rope extension", "Incline dumbbell curl"]);
+  assert.deepEqual(lift("pull2"), ["pull-up", "Close neutral chest-supported row", "Reverse pec deck", "Kneeling cable crunch", "Machine preacher curl", "Single-arm cable pushdown"]);
 });
 
 check("weeks carry on past 8, survive a reload and restore from a backup", async p => {
   await at(p, "2026-06-01T10:00:00Z");
-  await pick(p, 12, "arm2");
-  await log(p, "10", "20", 0);
+  await pick(p, 12, "pull2");
+  await log(p, "10", "20", 4);
   await finish(p);
   await at(p, "2026-06-02T10:00:00Z");
   await p.reload();
-  assert.equal(await where(p), "13pull");
-  assert.equal(await p.innerText("#sessionSub"), "Wk 13 · Pull Day");
+  assert.equal(await where(p), "13push1");
+  assert.equal(await p.innerText("#sessionSub"), "Wk 13 · Push Day 1");
   const log12 = JSON.stringify(await read(p));
   await p.evaluate(k => localStorage.removeItem(k), key);
   await p.reload();
   await tab(p, "history");
   await p.setInputFiles("#importFile", { name:"b.json", mimeType:"application/json", buffer:Buffer.from(log12) });
   await p.click("#importYes");
-  assert.equal((await read(p)).history[0].bookKey, "12:arm2");
+  assert.equal((await read(p)).history[0].bookKey, "12:pull2");
 });
 
 check("the stored log is plain ASCII and keeps every symbol", async p => {
@@ -1292,15 +1296,15 @@ check("a saved workout's second copy goes after four weeks, and History can stil
   await at(p, "2026-06-01T10:00:00Z");
   await log(p, "10", "70", 0);
   await finish(p);
-  await pick(p, 1, "push");
+  await pick(p, 1, "push1");
   await log(p, "10", "40", 0);
   await at(p, "2026-06-28T10:00:00Z");
   await p.reload();
-  assert.deepEqual(Object.keys((await read(p)).books).sort(), ["1:push", "1:tue"]);
+  assert.deepEqual(Object.keys((await read(p)).books).sort(), ["1:push1", "1:tue"]);
   await at(p, "2026-06-29T10:00:00Z");
   await p.reload();
-  await log(p, "5", "BW", 1);
-  assert.deepEqual(Object.keys((await read(p)).books), ["1:push"], "unsaved sets always stay");
+  await log(p, "5", "BW", 3);
+  assert.deepEqual(Object.keys((await read(p)).books), ["1:push1"], "unsaved sets always stay");
 
   await tab(p, "history");
   await p.click('[data-act="hedit"]');
@@ -1311,16 +1315,16 @@ check("a saved workout's second copy goes after four weeks, and History can stil
   assert.match(await p.innerText(".hitem"), /70 kg×11/);
 });
 
-check("arms-only days run in every week and lead into the next one", async p => {
+check("all 7 permanent split days run in every week and Pull Day 2 leads into the next week", async p => {
   await at(p, "2026-06-01T10:00:00Z");
-  await pick(p, 5, "arm2");
-  await log(p, "10", "20", 0);
+  await pick(p, 5, "pull2");
+  await log(p, "10", "20", 4);
   await finish(p);
   await tab(p, "summary");
   assert.match(await p.innerText("#app"), /Week 5 sessions saved\s*1 of 7/);
   await at(p, "2026-06-02T10:00:00Z");
   await p.reload();
-  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "6pull");
+  assert.equal(await p.inputValue("#weekSel") + await p.inputValue("#sessSel"), "6push1");
 });
 
 // A log from the six-day program, as the app stored it.
@@ -1349,7 +1353,7 @@ const where = async p => await p.inputValue("#weekSel") + await p.inputValue("#s
 check("the new program starts at week 1 and keeps old workouts", async p => {
   await at(p, "2026-06-07T10:00:00Z");
   await openWith(p, oldLog());
-  assert.equal(await where(p), "1pull");
+  assert.equal(await where(p), "1push1");
   await tab(p, "summary");
   assert.match(await p.innerText("#app"), /Week 1 sessions saved\s*0 of 7/);
 
@@ -1364,10 +1368,10 @@ check("the new program starts at week 1 and keeps old workouts", async p => {
   assert.match(await p.innerText("#app"), /Week 1 sessions saved\s*1 of 7/);
 
   // It resets once only.
-  await pick(p, 3, "both");
-  await log(p, "8", "BW", 0);
+  await pick(p, 3, "armback");
+  await log(p, "6", "BW", 0);
   await p.reload();
-  assert.equal(await where(p), "3both");
+  assert.equal(await where(p), "3armback");
 });
 
 check("ticked sets left unsaved in a retired session can be saved, then the session goes away", async p => {
@@ -1381,7 +1385,7 @@ check("ticked sets left unsaved in a retired session can be saved, then the sess
   assert.match(await p.locator(".hitem").first().innerText(), /Lower Day 3[\s\S]*Seated two-leg curl: 70 kg×10/);
   await tab(p, "workout");
   await p.click("#startFresh");
-  assert.equal(await where(p), "1pull");
+  assert.equal(await where(p), "1push1");
   assert.equal(await p.locator('#sessSel option[value="sat"]').count(), 0);
   await p.reload();
   assert.equal(await p.isVisible("#storageAlert"), false);
@@ -1389,7 +1393,7 @@ check("ticked sets left unsaved in a retired session can be saved, then the sess
   // The next day continues the new program, not the old one.
   await at(p, "2026-06-08T10:00:00Z");
   await p.reload();
-  assert.equal(await where(p), "1pull");
+  assert.equal(await where(p), "1push1");
 });
 
 check("clearing a retired session never leaves an empty workout behind", async p => {
@@ -1397,7 +1401,7 @@ check("clearing a retired session never leaves an empty workout behind", async p
   await openWith(p, oldLog(s => { s.sessionId = "sat"; }));
   await p.click("#clearBtn");
   await p.click("#clearYes");
-  assert.equal(await where(p), "1pull");
+  assert.equal(await where(p), "1push1");
   await p.reload();
   assert.equal(await p.isVisible("#storageAlert"), false);
   assert.equal((await read(p)).history.length, 1);
@@ -1419,8 +1423,8 @@ check("old History can still be edited, and an old backup restores into the new 
   await p.setInputFiles("#importFile", { name:"old.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(oldLog())) });
   await p.click("#importYes");
   await tab(p, "workout");
-  assert.equal(await where(p), "1pull");
-  assert.equal((await read(p)).plan, 3);
+  assert.equal(await where(p), "1push1");
+  assert.equal((await read(p)).plan, 4);
   assert.equal((await read(p)).history.length, 1);
 });
 
@@ -1528,3 +1532,112 @@ check("locking the phone sends straight away, and a wrong code or disconnecting 
   await p.waitForTimeout(200);
   assert.equal(api.got.length, 3);
 });
+
+check("Deload week toggle shows recovery banner and half-set cues on direct arm exercises", async p => {
+  await pick(p, 1, "push1");
+  assert.equal(await p.locator("#deloadBanner").count(), 0);
+  await p.click("#settingsBtn");
+  await p.locator('[data-act="pref"][data-k="deload"]').click();
+  await p.locator('[data-act="closemodal"]').click();
+
+  assert.equal(await p.locator("#deloadBanner").count(), 1);
+  assert.match(await exercise(p, "Overhead rope extension").locator(".target").innerText(), /Deload: 2 sets/);
+  assert.match(await exercise(p, "Machine preacher curl").locator(".target").innerText(), /Deload: 2 sets/);
+  assert.doesNotMatch(await exercise(p, "Incline dumbbell press").locator(".target").innerText(), /Deload:/);
+  // Non-destructive: all 4 set rows remain available
+  assert.equal(await exercise(p, "Overhead rope extension").locator(".set").count(), 4);
+
+  // Persists across reload and applies 1-set cue on 2-set arm splits (Arms & Demon Back)
+  await p.reload();
+  assert.equal(await p.locator("#deloadBanner").count(), 1);
+  await pick(p, 1, "armback");
+  assert.match(await exercise(p, "Incline dumbbell curl").locator(".target").innerText(), /Deload: 1 set\b/);
+});
+
+check("tapping Finish with zero sets shows a clear helper banner in Summary", async p => {
+  await p.click("#finishBtn");
+  assert.equal(await p.locator("#emptyFinishNote").count(), 1);
+  assert.match(await p.innerText("#emptyFinishNote"), /No working sets ticked yet/i);
+  assert.equal(await p.isEnabled("#saveHist"), false);
+});
+
+check("Progress muscle coverage scales to the 7-day plan targets without falsely flagging high-volume arms", async p => {
+  await pick(p, 1, "push1");
+  // Log all 4 sets of Overhead rope extension (Triceps) and Machine preacher curl (Biceps)
+  const ohSets = exercise(p, "Overhead rope extension").locator(".set");
+  for (let i = 0; i < 4; i++) {
+    await ohSets.nth(i).locator('[data-f="reps"]').fill("12");
+    await ohSets.nth(i).locator('[data-f="weight"]').fill("15");
+    await ohSets.nth(i).locator(".chk").click();
+  }
+  await finish(p);
+  await p.locator('[data-act="hview"][data-v="progress"]').click();
+  const text = await p.innerText("#app");
+  // Triceps target = 28 direct + 0.5*(3+2+2+3+3) = 34.5 sets; bar shows val / target format
+  assert.match(text, /Triceps\s*4 \/ 34\.5 sets/);
+  assert.equal(await p.locator(".mbar-track i.high").count(), 0);
+});
+
+test("iPhone 14 Pro Max full real-user flow across all 7 days, meals, history, progress and modals", async t => {
+  const context = await browser.newContext({
+    viewport: { width: 430, height: 932 },
+    deviceScaleFactor: 3,
+    hasTouch: true,
+    isMobile: true
+  });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  p.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  p.setDefaultTimeout(3000);
+
+  await p.goto(url);
+  assert.equal(await p.inputValue("#sessSel"), "push1");
+  const hdrHeight = await p.evaluate(() => document.querySelector("header.top").getBoundingClientRect().height);
+  assert.ok(hdrHeight < 130, "Header too tall on iPhone 14 Pro Max: " + hdrHeight);
+
+  // Verify every single one of the 7 days renders cleanly with zero horizontal overflow
+  for (const id of ["push1", "pull1", "tue", "armback", "thu", "push2", "pull2"]) {
+    await p.selectOption("#sessSel", id);
+    assert.ok(await p.locator(".ex").count() >= 6, "Expected >=6 exercises on " + id);
+    const overflow = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    assert.equal(overflow, false, "Horizontal overflow on " + id);
+  }
+
+  // Real-user session on Arms & Demon Back: open notes, tick Chin-up BW + Preacher curl, finish, log meals & BW
+  await p.selectOption("#sessSel", "armback");
+  await p.locator(".ex summary").first().click();
+  await log(p, "6", "", 0);
+  await log(p, "6", "+2.5", 1);
+  await exercise(p, "Machine preacher curl").locator(".set").first().locator('[data-f="reps"]').fill("12");
+  await exercise(p, "Machine preacher curl").locator(".set").first().locator('[data-f="weight"]').fill("20");
+  await exercise(p, "Machine preacher curl").locator(".set").first().locator(".chk").click();
+  await p.click("#finishBtn");
+  assert.match(await p.innerText("#savedStatus"), /^Saved to History/);
+
+  await tab(p, "meals");
+  await p.fill("#bwInp", "74.5");
+  await p.click("#bwSaveBtn");
+  await p.click("#mealAll");
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+
+  await tab(p, "history");
+  assert.match(await p.innerText(".hitem"), /Arms & Demon Back/);
+  assert.match(await p.innerText(".hitem .meta"), /meals 4\/4/);
+  await p.locator('[data-act="hview"][data-v="progress"]').click();
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+
+  // Open Plate Calculator and Settings modals cleanly
+  await p.click("#plateBtn");
+  await p.fill("#plateInp", "80");
+  assert.equal(await p.innerText("#plateTotalTxt"), "80 kg");
+  await p.click('[data-act="closemodal"]');
+
+  await p.click("#settingsBtn");
+  assert.equal(await p.locator('.switch[data-k="deload"]').count(), 1);
+  await p.click('[data-act="closemodal"]');
+
+  assert.deepEqual(errors, []);
+});
+

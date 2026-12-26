@@ -3,7 +3,7 @@
 var KEY = "rahul_set_logger_v1";
 var SESSIONS = DATA.S, MEALS = DATA.M;
 // Bump when the program changes so much that it should start again at week 1.
-var PLAN = 3;
+var PLAN = 4;
 var DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 var MUSCLE_LIST = ["Chest","Back","Quads","Hamstrings","Glutes","Shoulders","Biceps","Triceps","Calves","Abs"];
 var MAX_REST_GAP_SEC = 45 * 60;
@@ -80,7 +80,7 @@ function snapDef(def){
 }
 
 function defaultPrefs(){
-  return { restSound:true, restFlash:true, wakeLock:true, showRir:false };
+  return { restSound:true, restFlash:true, wakeLock:true, showRir:false, deload:false };
 }
 function getPrefs(){
   var p = defaultPrefs();
@@ -106,7 +106,7 @@ function parseBackup(raw){
   function validDay(x){
     return typeof x === "string" && /^\d{4}-\d\d-\d\d$/.test(x) && dateKey(new Date(x+"T12:00:00"))===x;
   }
-  function validKey(k){ return /^[1-9]\d{0,3}:(pull|push|both|mon|tue|wed|arm1|fri|thu|arm2|sat)$/.test(k); }
+  function validKey(k){ return /^[1-9]\d{0,3}:(push1|pull1|tue|armback|thu|push2|pull2|pull|push|both|mon|wed|arm1|fri|arm2|sat)$/.test(k); }
   function validId(id){ return typeof id==="string" && /^[a-zA-Z0-9_-]+$/.test(id); }
   function uniqueIds(list){
     var seen = new Set();
@@ -652,12 +652,12 @@ function finishBook(b){
   b.finishedAt = b.lastDoneAt && (now - b.lastDoneAt)/1000 > LATE_FINISH_SEC ? b.lastDoneAt : now;
 }
 
-// Rest is counted only up to the target of the exercise just done. Anything
-// after that is set-up and lifting, which the app cannot see start.
+// Rest is counted up to the upper target of the exercise just done (e.g. 3:00
+// on a 2–3 min lift). Anything past that is set-up and lifting.
 function syncTiming(b){
   var restAfter = new Map();
   b.exercises.forEach(function(e){
-    var def = defOf(e), rest = parseRestTarget(def && def.rest).min;
+    var def = defOf(e), rest = parseRestTarget(def && def.rest).max;
     e.sets.forEach(function(s){ restAfter.set(s, rest); });
   });
   var done = Array.from(restAfter.keys())
@@ -1172,8 +1172,9 @@ function updateStats(){
   var idle = restSec > MAX_REST_GAP_SEC;
   if(idle) restSec = 0;
   var target = lastRestTarget(b);
-  var restTxt = fmt(Math.min(restSec, target.min));
+  var restTxt = fmt(Math.min(restSec, target.max));
   var restReady = !!b.restStart && !b.finishedAt && restSec >= target.min;
+  var restDone = !!b.restStart && !b.finishedAt && restSec >= target.max;
   var restPct = Math.min(100, (restSec / Math.max(1, target.min)) * 100);
 
   if(restReady && ui.restAlertedFor !== b.restStart){
@@ -1183,7 +1184,7 @@ function updateStats(){
 
   document.getElementById("restV").textContent = restTxt;
   var restL = document.getElementById("restL");
-  restL.textContent = b.finishedAt ? "Rest · finished" : (restReady ? "Rest done · restart" : (idle || !b.restStart ? "Rest · tap to start" : "Rest · tap to reset"));
+  restL.textContent = b.finishedAt ? "Rest · finished" : (restDone ? "Rest done · restart" : (restReady ? "Rest · ready" : (idle || !b.restStart ? "Rest · tap to start" : "Rest · tap to reset")));
   restBtn.classList.toggle("rest-ready", restReady);
   restBtn.setAttribute("aria-label", "Rest timer " + restTxt + " " + restL.textContent);
   var bar = document.getElementById("restBar");
@@ -1247,10 +1248,11 @@ function drawModal(){
   if(ui.modal === "settings"){
     var prefs = getPrefs();
     var rows = [
-      { k:"restSound", l:"Rest complete sound", s:"Play a soft chime when your rest is over and the timer stops" },
+      { k:"restSound", l:"Rest complete sound", s:"Play a soft chime when your minimum rest target is hit" },
       { k:"restFlash", l:"Loud-gym screen flash", s:"Pulse a green border flash when rest target hits" },
       { k:"wakeLock", l:"Keep screen awake", s:"Prevent your phone from dimming during an active workout" },
-      { k:"showRir", l:"Show RIR effort column", s:"Add optional Reps-in-Reserve (0–4) selector per set" }
+      { k:"showRir", l:"Show RIR effort column", s:"Add optional Reps-in-Reserve (0–4) selector per set" },
+      { k:"deload", l:"Deload week (half arm sets)", s:"Show a half-set cue on direct biceps & triceps work so elbows recover (use every 6–8 weeks)" }
     ];
     var sh = '<div class="sheet-head"><h2 id="modalTitle">Workout settings</h2><button class="btn sm" data-act="closemodal">Done</button></div>';
     rows.forEach(function(r){
@@ -1275,13 +1277,17 @@ function render(persist){
 
 function renderWorkout(){
   var b = book(false), t = totals(b), sess = sessionById(state.sessionId), h = "";
-  var showRir = !!getPrefs().showRir;
+  var prefs = getPrefs();
+  var showRir = !!prefs.showRir, isDeload = !!prefs.deload;
   var logDay = workoutDate(b, t);
   if(b.logDate && logDay !== dateKey()){
     var unsaved = hasUnsavedWork(b, bkey());
     h += '<div class="banner '+(unsaved?'warn':'info')+'">'+(unsaved
       ? 'This workout from <b>'+esc(fmtDate(logDay))+'</b> has changes that are not in History yet. Save it before starting a new one.<div class="banner-actions"><button class="btn sm" id="saveOld">Review and save</button> <button class="btn sm" id="clearOld">Clear it</button></div>'
       : 'This is your saved workout from <b>'+esc(fmtDate(logDay))+'</b>. Edits here update that entry.<div class="banner-actions"><button class="btn sm" id="startFresh">Start a new workout</button></div>')+'</div>';
+  }
+  if(isDeload){
+    h += '<div class="banner warn" id="deloadBanner"><b>Deload week active</b> — do half the direct biceps &amp; triceps sets (2 instead of 4; 1 instead of 2) to let elbows and tendons recover. Turn off in Settings next week.</div>';
   }
 
   // Session muscle preview pills (shows which muscles today hits & lights them emerald once trained)
@@ -1303,8 +1309,9 @@ function renderWorkout(){
 
   var anyBw = b.exercises.some(function(ex){ var d = defOf(ex); return d && d.load==="bw"; });
   h += '<p class="hint">Log weight in kg.'+(anyBw?' Bodyweight sets can leave it blank.':'')+' Tap a set number for <b>W</b> warm-up or <b>D</b> drop set.</p>';
-  if(planOf(b)===PLAN) h += '<p class="hint" id="weekNote">'+esc(DATA.W[Number(state.week)===1 ? 0 : 1])+'</p>';
-  if(sess.id==="pull"||sess.id==="both") h += '<p class="hint">Optional warm-up · 1–2 easy pull-up singles, outside working sets.</p>';
+  var wNote = DATA.W[Math.min(Math.max(0, Number(state.week) - 1), DATA.W.length - 1)] || DATA.W[0];
+  if(planOf(b)===PLAN && wNote) h += '<p class="hint" id="weekNote">'+esc(wNote)+'</p>';
+  if(sess.id==="pull1"||sess.id==="pull2"||sess.id==="armback") h += '<p class="hint">Optional warm-up · 1–2 easy pull-up/chin-up singles, outside working sets.</p>';
 
   b.exercises.forEach(function(ex){
     var def = defOf(ex);
@@ -1312,7 +1319,10 @@ function renderWorkout(){
     var doneCount = workingSets.filter(function(s){ return s.done && !invalidSet(s, def); }).length;
     var allDone = workingSets.length > 0 && doneCount === workingSets.length;
     var badgeCls = allDone ? "done" : (doneCount > 0 ? "active" : "");
-    var target = def ? (ex.swappedFrom ? workingSets.length : def.sets)+"×"+def.reps+" · rest "+def.rest+(ex.swappedFrom?" · swapped from "+ex.swappedFrom:"") : "Added exercise · rest as needed";
+    var isDirectArm = !!(def && def.kind === "isolation" && def.muscles && (def.muscles[0] === "Biceps" || def.muscles[0] === "Triceps"));
+    var deloadSets = Math.max(1, Math.round((def && def.sets || workingSets.length) / 2));
+    var deloadNote = (isDeload && isDirectArm) ? " · Deload: "+deloadSets+(deloadSets===1?" set":" sets") : "";
+    var target = def ? (ex.swappedFrom ? workingSets.length : def.sets)+"×"+def.reps+" · rest "+def.rest+deloadNote+(ex.swappedFrom?" · swapped from "+ex.swappedFrom:"") : "Added exercise · rest as needed";
     var prId = prSetId(ex, def, priorBestForExercise(ex.name, b));
 
     h += '<section class="ex'+(allDone?' ex-complete':'')+'" data-ex="'+esc(ex.id)+'">';
@@ -1467,7 +1477,7 @@ function renderMeals(){
   h += '<div class="meal-prog">';
   h += '<div class="kv" style="padding:0"><span><b>Meals done</b> · '+esc(fmtDate(dk))+'</span><span>'+done+' / '+MEALS.length+'</span></div>';
   h += '<div class="bar"><i style="width:'+(done/MEALS.length*100)+'%"></i></div>';
-  h += '<p class="foot-note" style="margin-top:8px">Daily plan: ~2,000 kcal, 130–140 g protein, 4 meals, no beef. Chicken &amp; rice cooked weight, oats dry, egg whites liquid, oil counted once.</p>';
+  h += '<p class="foot-note" style="margin-top:8px">Daily plan: ~2,000 kcal, 130–140 g protein, 4 meals, no beef. Chicken &amp; rice cooked weight, oats dry, egg whites liquid, oil counted once. High-volume tip: hit 140+ g protein daily and add 250–400 kcal on training days if strength stalls or elbows ache.</p>';
   var undo = ui.mealsUndo && ui.mealsUndo.day === dk;
   if(done < MEALS.length) h += '<button class="btn primary block" id="mealAll">'+(done ? 'Log the other '+(MEALS.length-done === 1 ? 'meal' : (MEALS.length-done)+' meals') : 'Log all '+MEALS.length+' meals')+'</button>';
   else if(undo) h += '<button class="btn block" id="mealAllUndo">All meals logged · Undo</button>';
@@ -1494,6 +1504,9 @@ function renderSummary(){
   var h = '<p class="hint">Week '+esc(state.week)+' · '+esc(sess.label)+' · '+esc(fmtDate(dk))+'</p>';
   var existing = linkedHistoryEntry(b), saved = existing && !hasUnsavedWork(b, bkey());
   if(saved) h += '<div class="banner '+(storageIssue?'danger':'info')+'" id="savedStatus" role="status">'+(storageIssue ? 'Not saved on this device. Export a backup in History before leaving.' : '<b>'+esc(ui.status || "Saved in History")+'.</b> To change it, edit the sets in Workout and tap Finish again.')+'</div>';
+  if(!t.done && !t.invalid && !t.unticked){
+    h += '<div class="banner info" id="emptyFinishNote">No working sets ticked yet — tick your completed sets in Workout, then tap Finish to save to History.</div>';
+  }
   if(t.prs > 0){
     h += '<div class="banner gold">🏆 <b>'+t.prs+' new personal record'+(t.prs===1?'':'s')+'</b> set in this session!</div>';
   }
@@ -1514,7 +1527,7 @@ function renderSummary(){
   h += '<div class="kv"><span>Exercises with sets</span><span>'+t.exercisesDone+' / '+b.exercises.length+'</span></div>';
   h += '<div class="kv"><span>Meals done ('+esc(fmtDate(dk))+')</span><span>'+mealsDone+' / '+MEALS.length+'</span></div>';
   if(t.bwSets) h += '<div class="kv"><span>Bodyweight sets</span><span>'+t.bwSets+'</span></div>';
-  h += '<p class="foot-note">Volume counts working sets (entered kg × reps, including added weight) and excludes warm-ups, body mass, assistance and timed carries. Rest stops counting at each exercise’s target. Gaps over 45 min are excluded from active time and rest.</p></div>';
+  h += '<p class="foot-note">Volume counts working sets (entered kg × reps, including added weight) and excludes warm-ups, body mass, assistance and timed carries. Rest stops counting at each exercise’s upper target. Gaps over 45 min are excluded from active time and rest.</p></div>';
 
   h += '<div class="card"><h2>By exercise</h2>';
   var any=false;
@@ -1588,21 +1601,32 @@ function renderProgressView(){
   }
   h += '</div><div class="heat-leg"><span><i style="background:var(--green)"></i>Workout</span><span><i style="background:rgba(108,184,255,.45)"></i>Meals only</span><span><i style="background:var(--surface2);border:1px solid var(--line)"></i>Rest</span></div></div>';
 
-  // Weekly muscle set coverage
+  // Weekly muscle set coverage scaled against the 7-day plan's true weekly targets
   var mCounts = weeklyMuscleSets(state.week, book(false));
+  var mTargets = {};
+  MUSCLE_LIST.forEach(function(m){ mTargets[m] = 0; });
+  PLANNED.forEach(function(s){
+    s.exercises.filter(planned).forEach(function(def){
+      (def.muscles||[]).forEach(function(m, idx){
+        if(mTargets[m] == null) mTargets[m] = 0;
+        mTargets[m] += idx === 0 ? def.sets : def.sets * 0.5;
+      });
+    });
+  });
   var anyMuscle = MUSCLE_LIST.some(function(m){ return mCounts[m] > 0; });
   h += '<div class="card"><h2>Week '+esc(state.week)+' muscle coverage (sets)</h2>';
   if(!anyMuscle){
-    h += '<p class="foot-note" style="margin-top:0">Complete sets in Week '+esc(state.week)+' to track working sets per muscle group (target 10–20/wk).</p>';
+    h += '<p class="foot-note" style="margin-top:0">Complete sets in Week '+esc(state.week)+' to track working sets against your 7-day plan targets.</p>';
   } else {
     MUSCLE_LIST.forEach(function(m){
       var val = Math.round(mCounts[m] * 10) / 10;
       if(val <= 0) return;
-      var pct = Math.min(100, (val / 20) * 100);
-      var cls = val >= 10 && val <= 20 ? "opt" : (val > 20 ? "high" : "");
-      h += '<div class="mbar-row"><div class="mbar-head"><span>'+esc(m)+'</span><span>'+val+(val===1?' set':' sets')+'</span></div><div class="mbar-track"><i class="'+cls+'" style="width:'+pct+'%"></i></div></div>';
+      var tgt = Math.round((mTargets[m] || 10) * 10) / 10;
+      var pct = Math.min(100, (val / Math.max(1, tgt)) * 100);
+      var cls = val >= tgt * 0.75 && val <= tgt * 1.15 ? "opt" : (val > tgt * 1.15 ? "high" : "");
+      h += '<div class="mbar-row"><div class="mbar-head"><span>'+esc(m)+'</span><span>'+val+' / '+tgt+' sets</span></div><div class="mbar-track"><i class="'+cls+'" style="width:'+pct+'%"></i></div></div>';
     });
-    h += '<p class="foot-note">Primary muscles receive 1 set credit; secondary synergistic muscles receive 0.5. Green = 10–20 optimal weekly sets.'+' Biceps, triceps and back go past 20 on purpose in this program.</p>';
+    h += '<p class="foot-note">Primary muscles receive 1 set credit; secondary synergistic muscles receive 0.5. Bars scale to your 7-day plan’s weekly target (green ≥ 75% of target).</p>';
   }
   h += '</div>';
 
@@ -1902,7 +1926,7 @@ function dropOldBooks(today){
   });
 }
 
-// A new day opens on the next session, and Arms Day 2 leads to the next week.
+// A new day opens on the next session, and Pull Day 2 leads to the next week.
 // Unsaved work always stays on screen.
 function advanceToNext(){
   var today = dateKey();
