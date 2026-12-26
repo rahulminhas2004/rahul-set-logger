@@ -1474,10 +1474,30 @@ function renderMeals(){
   h += '<div class="bw-stat" id="bwStat"></div>';
   h += '</div>';
 
+  var eatenM = { kcal:0, p:0, c:0, f:0 }, totalM = { kcal:0, p:0, c:0, f:0 };
+  MEALS.forEach(function(x){
+    totalM.kcal += x.kcal || 0;
+    totalM.p += x.p || 0;
+    totalM.c += x.c || 0;
+    totalM.f += x.f || 0;
+    if(mealOf(m, x.id).eaten){
+      eatenM.kcal += x.kcal || 0;
+      eatenM.p += x.p || 0;
+      eatenM.c += x.c || 0;
+      eatenM.f += x.f || 0;
+    }
+  });
+
   h += '<div class="meal-prog">';
   h += '<div class="kv" style="padding:0"><span><b>Meals done</b> · '+esc(fmtDate(dk))+'</span><span>'+done+' / '+MEALS.length+'</span></div>';
   h += '<div class="bar"><i style="width:'+(done/MEALS.length*100)+'%"></i></div>';
-  h += '<p class="foot-note" style="margin-top:8px">Daily plan: ~2,000 kcal, 130–140 g protein, 4 meals, no beef. Chicken &amp; rice cooked weight, oats dry, egg whites liquid, oil counted once. High-volume tip: hit 140+ g protein daily and add 250–400 kcal on training days if strength stalls or elbows ache.</p>';
+  h += '<div class="macro-grid" id="macroTotals" aria-label="Daily macro totals">';
+  h += '<div class="macro-box cal"><div class="mv">'+volumeText(eatenM.kcal)+'</div><div class="mt">/ '+volumeText(totalM.kcal)+' kcal</div><div class="ml">Calories</div></div>';
+  h += '<div class="macro-box pro"><div class="mv">'+eatenM.p+' g</div><div class="mt">/ '+totalM.p+' g</div><div class="ml">Protein</div></div>';
+  h += '<div class="macro-box carb"><div class="mv">'+eatenM.c+' g</div><div class="mt">/ '+totalM.c+' g</div><div class="ml">Carbs</div></div>';
+  h += '<div class="macro-box fat"><div class="mv">'+eatenM.f+' g</div><div class="mt">/ '+totalM.f+' g</div><div class="ml">Fats</div></div>';
+  h += '</div>';
+  h += '<p class="foot-note" style="margin-top:8px">Daily plan: ~'+volumeText(totalM.kcal)+' kcal · '+totalM.p+' g P · '+totalM.c+' g C · '+totalM.f+' g F (4 meals, no beef). Chicken &amp; rice cooked weight, oats dry, egg whites liquid, oil counted once. High-volume tip: hit 140+ g protein daily and add 250–400 kcal on training days if strength stalls or elbows ache.</p>';
   var undo = ui.mealsUndo && ui.mealsUndo.day === dk;
   if(done < MEALS.length) h += '<button class="btn primary block" id="mealAll">'+(done ? 'Log the other '+(MEALS.length-done === 1 ? 'meal' : (MEALS.length-done)+' meals') : 'Log all '+MEALS.length+' meals')+'</button>';
   else if(undo) h += '<button class="btn block" id="mealAllUndo">All meals logged · Undo</button>';
@@ -1485,7 +1505,15 @@ function renderMeals(){
 
   MEALS.forEach(function(x){
     var st = mealOf(m, x.id);
-    h += '<div class="meal'+(st.eaten?' done':'')+'" data-meal="'+x.id+'"><div><h2>'+esc(x.name)+'</h2><div class="items">'+esc(x.items)+'</div>'+(x.swap?'<div class="swap">'+esc(x.swap)+'</div>':'')+'</div>';
+    var macroHtml = x.kcal != null
+      ? '<div class="meal-macros" aria-label="'+esc(x.name)+' macros">'
+        +'<span class="mtag cal">'+x.kcal+' kcal</span>'
+        +'<span class="mtag pro">'+x.p+' g P</span>'
+        +'<span class="mtag carb">'+x.c+' g C</span>'
+        +'<span class="mtag fat">'+x.f+' g F</span>'
+        +'</div>'
+      : '';
+    h += '<div class="meal'+(st.eaten?' done':'')+'" data-meal="'+x.id+'"><div><h2>'+esc(x.name)+'</h2>'+macroHtml+'<div class="items">'+esc(x.items)+'</div>'+(x.swap?'<div class="swap">'+esc(x.swap)+'</div>':'')+'</div>';
     h += '<button class="mchk" data-act="meal" aria-pressed="'+st.eaten+'" aria-label="Mark '+esc(x.name)+' eaten">✓</button>';
     h += '<textarea data-act="mealnote" placeholder="Optional note (what you actually ate)" aria-label="'+esc(x.name)+' note">'+esc(st.note)+'</textarea></div>';
   });

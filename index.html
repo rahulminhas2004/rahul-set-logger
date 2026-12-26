@@ -377,6 +377,31 @@ main{padding:4px 14px 24px}
   border:1px solid var(--line-strong);background:#0a0d14;padding:9px 11px;resize:vertical;
   font-size:14.5px;
 }
+.macro-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:10px}
+.macro-box{
+  background:var(--surface2);border:1px solid var(--line);border-radius:10px;
+  padding:7px 4px;text-align:center;min-width:0;
+}
+.macro-box .mv{font-size:14px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1.2;color:var(--text);white-space:nowrap}
+.macro-box .mt{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:2px;white-space:nowrap}
+.macro-box .ml{font-size:10px;font-weight:650;text-transform:uppercase;letter-spacing:.35px;color:var(--muted);margin-top:2px}
+.macro-box.cal .mv{color:var(--blue)}
+.macro-box.pro .mv{color:var(--green)}
+.macro-box.carb .mv{color:var(--amber)}
+.macro-box.fat .mv{color:var(--purple)}
+.meal-macros{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.mtag{
+  font-size:11.5px;font-weight:650;font-variant-numeric:tabular-nums;
+  padding:2px 7px;border-radius:999px;white-space:nowrap;
+  background:var(--surface2);border:1px solid var(--line);color:var(--text-soft);
+}
+.mtag.cal{color:var(--blue);border-color:rgba(108,184,255,.28);background:var(--blue-soft)}
+.mtag.pro{color:var(--green);border-color:var(--green-line);background:var(--green-bg)}
+.mtag.carb{color:var(--amber);border-color:var(--amber-line);background:var(--amber-bg)}
+.mtag.fat{color:var(--purple);border-color:var(--purple-line);background:var(--purple-bg)}
+@media (max-width:359px){
+  .macro-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 
 /* Summary, History & Analytics */
 .card{
@@ -762,10 +787,10 @@ const DATA = {"S":[
 ],"W":[
   "28 direct sets/wk each for biceps & triceps (4/day) and 24 for back — full max sets from Week 1. Keep 1–2 reps in reserve on joints if elbows tighten, or toggle Deload week in Settings."
 ],"M":[
-  {"id":"breakfast","name":"Breakfast","items":"70 g dry oats, 250 mL light milk, 100 g berries, 15 g peanut butter, 10 g whey"},
-  {"id":"lunch","name":"Lunch","items":"120 g cooked rice, 110 g cooked chicken breast, 250 g vegetables (200 g if McCain peas & carrots), 12 g olive oil, 140 g peeled banana"},
-  {"id":"preworkout","name":"Pre-workout","items":"200 g low-fat high-protein yogurt, 18 g plain rice cakes, 15 g honey, 12 g peanut butter"},
-  {"id":"dinner","name":"Dinner","items":"120 g cooked rice, 150 g vegetables (120 g if McCain peas & carrots), 2 whole eggs, 120 g liquid egg whites, 7 g olive oil","swap":"Or swap for chicken and rice: 120 g cooked rice, 105 g cooked chicken breast, 14 g olive oil, same veg."}
+  {"id":"breakfast","name":"Breakfast","items":"70 g dry oats, 250 mL light milk, 100 g berries, 15 g peanut butter, 10 g whey","kcal":550,"p":31,"c":71,"f":17},
+  {"id":"lunch","name":"Lunch","items":"120 g cooked rice, 110 g cooked chicken breast, 250 g vegetables (200 g if McCain peas & carrots), 12 g olive oil, 140 g peeled banana","kcal":670,"p":44,"c":83,"f":17},
+  {"id":"preworkout","name":"Pre-workout","items":"200 g low-fat high-protein yogurt, 18 g plain rice cakes, 15 g honey, 12 g peanut butter","kcal":315,"p":24,"c":38,"f":7},
+  {"id":"dinner","name":"Dinner","items":"120 g cooked rice, 150 g vegetables (120 g if McCain peas & carrots), 2 whole eggs, 120 g liquid egg whites, 7 g olive oil","swap":"Or swap for chicken and rice: 120 g cooked rice, 105 g cooked chicken breast, 14 g olive oil, same veg (~520 kcal · 39 g P · 45 g C · 19 g F).","kcal":490,"p":32,"c":47,"f":18}
 ]};
 </script>
 <script src="./app.js"></script>
