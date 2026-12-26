@@ -1641,3 +1641,25 @@ test("iPhone 14 Pro Max full real-user flow across all 7 days, meals, history, p
   assert.deepEqual(errors, []);
 });
 
+check("Meals tab shows per-meal macros and updates daily totals live as meals are ticked", async p => {
+  await tab(p, "meals");
+  const totals = () => p.innerText("#macroTotals");
+  // Starts at 0 eaten vs full daily plan target (2,025 kcal, 131 g P, 239 g C, 59 g F)
+  assert.match(await totals(), /0[\s\S]*\/ 2,025 kcal[\s\S]*0 g[\s\S]*\/ 131 g[\s\S]*0 g[\s\S]*\/ 239 g[\s\S]*0 g[\s\S]*\/ 59 g/);
+
+  // Every meal card displays its calories, protein, carbs, and fats
+  assert.match(await p.locator('[data-meal="breakfast"] .meal-macros').innerText(), /550 kcal[\s\S]*31 g P[\s\S]*71 g C[\s\S]*17 g F/);
+  assert.match(await p.locator('[data-meal="lunch"] .meal-macros').innerText(), /670 kcal[\s\S]*44 g P[\s\S]*83 g C[\s\S]*17 g F/);
+  assert.match(await p.locator('[data-meal="preworkout"] .meal-macros').innerText(), /315 kcal[\s\S]*24 g P[\s\S]*38 g C[\s\S]*7 g F/);
+  assert.match(await p.locator('[data-meal="dinner"] .meal-macros').innerText(), /490 kcal[\s\S]*32 g P[\s\S]*47 g C[\s\S]*18 g F/);
+
+  // Ticking Breakfast updates daily eaten macros immediately
+  await p.locator('[data-meal="breakfast"] .mchk').click();
+  assert.match(await totals(), /550[\s\S]*\/ 2,025 kcal[\s\S]*31 g[\s\S]*\/ 131 g[\s\S]*71 g[\s\S]*\/ 239 g[\s\S]*17 g[\s\S]*\/ 59 g/);
+
+  // Tapping Log the other 3 meals brings daily totals to 100%
+  await p.click("#mealAll");
+  assert.match(await totals(), /2,025[\s\S]*\/ 2,025 kcal[\s\S]*131 g[\s\S]*\/ 131 g[\s\S]*239 g[\s\S]*\/ 239 g[\s\S]*59 g[\s\S]*\/ 59 g/);
+});
+
+
