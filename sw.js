@@ -2,7 +2,7 @@
 // it up. Each open then checks for a newer copy in the background and tells the
 // page when one is ready. Bump the version when the list of assets changes.
 const PREFIX = "rahul-set-logger-";
-const CACHE = PREFIX + "v8";
+const CACHE = PREFIX + "v9";
 const ASSETS = [
   "./index.html",
   "./app.js",

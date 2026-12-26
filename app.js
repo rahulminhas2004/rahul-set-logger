@@ -270,6 +270,7 @@ function compact(data){
 function save(replacement){
   if(storageIssue==="damaged" && !replacement) return false;
   try {
+    if(!replacement) state.openedDay = dateKey();
     var next=compact(replacement || state);
     if(localStorage.getItem(KEY)!==storedRaw) storageIssue="conflict";
     else {
@@ -657,17 +658,79 @@ function volumeText(n){
 }
 
 function isWarmup(s){ return s && s.kind === "warmup"; }
-// A blank weight shows the previous set's weight as its placeholder, and ticking
-// the set logs what was shown. Warm-up weights never carry into working sets.
-function carriedWeight(ex, s){
+function matchingHistorySet(ex, s, lh){
+  if(isWarmup(s) || !lh || !lh.done || !lh.done.length) return null;
+  var workIdx = 0;
+  for(var i = 0; i < ex.sets.length; i++){
+    if(ex.sets[i] === s) break;
+    if(!isWarmup(ex.sets[i])) workIdx++;
+  }
+  return lh.done[Math.min(workIdx, lh.done.length - 1)] || null;
+}
+// Blank reps and weight carry from the previous set (or last session's matching
+// set) as ghost placeholders, and 1-tap ✓ commits what is shown. Warm-ups never
+// bleed into working sets.
+function carriedWeight(ex, s, lh){
   var found = "";
   for(var i = 0; i < ex.sets.length && ex.sets[i] !== s; i++){
     if(isWarmup(ex.sets[i]) === isWarmup(s) && ex.sets[i].weight.trim()) found = ex.sets[i].weight.trim();
   }
-  return found;
+  if(found) return found;
+  var src = matchingHistorySet(ex, s, lh);
+  return src && src.weight ? String(src.weight).trim() : "";
 }
-function asShown(ex, s){
-  return s.weight.trim() ? s : Object.assign({}, s, { weight:carriedWeight(ex, s) });
+function carriedReps(ex, s, lh){
+  var found = "";
+  for(var i = 0; i < ex.sets.length && ex.sets[i] !== s; i++){
+    if(isWarmup(ex.sets[i]) === isWarmup(s) && ex.sets[i].done && ex.sets[i].reps.trim()) found = ex.sets[i].reps.trim();
+  }
+  if(found) return found;
+  var src = matchingHistorySet(ex, s, lh);
+  return src && src.reps ? String(src.reps).trim() : "";
+}
+function asShown(ex, s, lh){
+  var reps = s.reps.trim() ? s.reps : carriedReps(ex, s, lh);
+  var weight = s.weight.trim() ? s.weight : carriedWeight(ex, s, lh);
+  return (reps === s.reps && weight === s.weight) ? s : Object.assign({}, s, { reps:reps, weight:weight });
+}
+function weightStepFor(def){
+  return def && def.kind === "isolation" ? 1.25 : 2.5;
+}
+function stepRepsValue(ex, s, def, lh, delta){
+  var raw = s.reps.trim();
+  var ghost = raw ? "" : carriedReps(ex, s, lh);
+  var src = raw || ghost;
+  var next;
+  if(src && /^\d+$/.test(src)){
+    next = parseInt(src, 10) + delta;
+  } else {
+    var range = parseRepRange(def && def.reps);
+    var base = range ? range.min : 1;
+    next = delta > 0 ? base : Math.max(1, base - 1);
+  }
+  return String(Math.max(1, Math.min(MAX_REPS, next)));
+}
+function stepWeightValue(ex, s, def, lh, delta){
+  var step = weightStepFor(def);
+  var isBw = !!(def && def.load === "bw");
+  var isAssist = !!(def && def.load === "assist");
+  var isSideNote = /45-degree leg press|light two-leg press/i.test(ex.name);
+  var raw = s.weight.trim() || carriedWeight(ex, s, lh);
+  var parsed = parseLoad({ weight:raw }, def);
+  if(isAssist){
+    var help = parsed ? Math.abs(parsed.signed) : 0;
+    var nextHelp = Math.max(0, Math.min(MAX_WEIGHT_KG, Math.round((help + delta * step) * 100) / 100));
+    return String(nextHelp);
+  }
+  if((parsed && parsed.bw) || (isBw && !raw)){
+    var signed = parsed ? parsed.signed : 0;
+    var nextSigned = Math.max(-MAX_WEIGHT_KG, Math.min(MAX_WEIGHT_KG, Math.round((signed + delta * step) * 100) / 100));
+    return nextSigned === 0 ? "BW" : (nextSigned > 0 ? "BW+" + nextSigned : "BW" + nextSigned);
+  }
+  var perSide = (parsed && parsed.perSide) || (!raw && isSideNote);
+  var kg = parsed ? parsed.kg : 0;
+  var nextKg = Math.max(0, Math.min(MAX_WEIGHT_KG, Math.round((kg + delta * step) * 100) / 100));
+  return perSide ? nextKg + "/side" : String(nextKg);
 }
 
 function totals(b, sessId){
@@ -1203,6 +1266,7 @@ var ui = {
   bwError:"",
   bwDraft:"",
   lastToggle:null,
+  activeSetByEx:{},
   pendingSync:false,
   restAlertedFor:null,
   modal:null,
@@ -1222,6 +1286,7 @@ function sessionChanged(){
   ui.expanded.clear();
   ui.newExDraft="";
   ui.lastToggle=null;
+  ui.activeSetByEx={};
 }
 
 // The list always reaches a few weeks past the latest one in the log.
@@ -1430,7 +1495,7 @@ function renderWorkout(){
 
     var lh = lastFromHistoryLoose(ex.name, b);
     if(lh){
-      h += '<div class="note hist"><span><b>Last ('+esc(fmtDate(lh.h.dateKey))+', '+esc(sessionById(lh.h.sessionId).label)+'):</b> '+esc(lh.done.map(function(s){return setText(s,lh.e,lh.e.def||null);}).join(", "))+'</span><button type="button" class="chip accent" data-act="copylast">↺ Copy weights</button></div>';
+      h += '<div class="note hist"><span><b>Last ('+esc(fmtDate(lh.h.dateKey))+', '+esc(sessionById(lh.h.sessionId).label)+'):</b> '+esc(lh.done.map(function(s){return setText(s,lh.e,lh.e.def||null);}).join(", "))+'</span><button type="button" class="chip accent" data-act="copylast">↺ Copy last session</button></div>';
       var cue = progressionCue(def, lh);
       if(cue) h += '<div class="note prog-cue">'+esc(cue)+'</div>';
     } else if(def && def.note){
@@ -1462,6 +1527,11 @@ function renderWorkout(){
     var isBw = !!(def && def.load==="bw");
     var isAssist = !!(def && def.load==="assist");
     var weightInputMode = (isBw || isSideNote || ex.custom) ? "text" : "decimal";
+    var wStep = weightStepFor(def);
+    var activeId = ui.activeSetByEx && ui.activeSetByEx[ex.id];
+    var stepperSet = (activeId && ex.sets.find(function(s){ return s.id === activeId && !s.done; }))
+      || ex.sets.find(function(s){ return !s.done; }) || null;
+    var stepperSetId = stepperSet ? stepperSet.id : null;
 
     h += '<div class="hdr"><div>Set</div><div>'+unit+'</div><div></div><div>'+(isAssist?'Assist kg':'Weight')+'</div>'+(showRir?'<div>RIR</div>':'')+'<div>✓</div></div>';
     var prevWeight = "";
@@ -1470,20 +1540,25 @@ function renderWorkout(){
     ex.sets.forEach(function(s, i){
       var kind = s.kind || "working";
       if(kind !== "warmup") workNum++;
-      var carried = carriedWeight(ex, s);
+      var carriedW = carriedWeight(ex, s, lh);
+      var carriedR = carriedReps(ex, s, lh);
+      var shownSet = asShown(ex, s, lh);
       if(s.weight.trim()){ if(kind !== "warmup") prevWeight = s.weight.trim(); }
       else if(prevWeight && !s.done && kind !== "warmup") hasBlankWeight = true;
       var err = s.done ? invalidSet(s, def) : null;
-      var ready = !s.done && (s.reps.trim() !== "") && !invalidSet(asShown(ex, s), def);
+      var ready = !s.done && (shownSet.reps.trim() !== "") && !invalidSet(shownSet, def);
       var prHit = s.id === prId;
-      var wtPlaceholder = !s.done && carried ? carried : (isBw ? "BW" : (isSideNote ? "50/side" : (isAssist ? "help kg" : "kg")));
+      var hasGhostR = !s.done && !s.reps.trim() && !!carriedR;
+      var hasGhostW = !s.done && !s.weight.trim() && !!carriedW;
+      var repsPlaceholder = hasGhostR ? carriedR : (def ? def.reps : "reps");
+      var wtPlaceholder = hasGhostW ? carriedW : (isBw ? "BW" : (isSideNote ? "50/side" : (isAssist ? "help kg" : "kg")));
       var badgeLabel = kind==="warmup" ? "W" : (kind==="drop" ? "D" : String(workNum));
 
       h += '<div class="set'+(s.done?' done':'')+(kind==="warmup"?' warmup':'')+(kind==="drop"?' drop':'')+(err?' invalid':'')+(ready?' ready':'')+'" data-set="'+esc(s.id)+'">';
       h += '<button type="button" class="n" data-act="settype" title="'+(s.done?'Completed set — tap to confirm changing set type':'Tap to switch Working / Warm-up / Drop set')+'" aria-label="Set '+(i+1)+' type '+kind+'">'+badgeLabel+'</button>';
-      h += '<input inputmode="numeric" enterkeyhint="next" aria-label="'+unit+' set '+(i+1)+'" data-f="reps" value="'+esc(s.reps)+'" placeholder="'+(def?esc(def.reps):'reps')+'">';
+      h += '<input'+(hasGhostR?' class="has-ghost"':'')+' inputmode="numeric" enterkeyhint="next" aria-label="'+unit+' set '+(i+1)+'" data-f="reps" value="'+esc(s.reps)+'" placeholder="'+esc(repsPlaceholder)+'">';
       h += '<div class="x">×</div>';
-      h += '<input type="text" inputmode="'+weightInputMode+'" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="'+(isAssist?'Assistance':'Weight')+' set '+(i+1)+'" data-f="weight" value="'+esc(s.weight)+'" placeholder="'+esc(wtPlaceholder)+'">';
+      h += '<input'+(hasGhostW?' class="has-ghost"':'')+' type="text" inputmode="'+weightInputMode+'" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="'+(isAssist?'Assistance':'Weight')+' set '+(i+1)+'" data-f="weight" value="'+esc(s.weight)+'" placeholder="'+esc(wtPlaceholder)+'">';
       if(showRir){
         h += '<select class="rir-sel" data-f="rir" aria-label="RIR set '+(i+1)+'">';
         ["","0","1","2","3","4"].forEach(function(rv){
@@ -1493,6 +1568,15 @@ function renderWorkout(){
       }
       h += '<button class="chk" data-act="toggle" aria-label="Complete set '+(i+1)+'" aria-pressed="'+s.done+'">✓</button>';
       h += '<div class="set-error" role="alert">'+(err?esc(err.message):'')+'</div></div>';
+
+      if(s.id === stepperSetId){
+        var rLbl = def && def.unit === "s" ? "Sec" : "Reps";
+        var wLbl = isAssist ? "Help" : (isSideNote ? "/side" : "kg");
+        h += '<div class="step-bar" data-set-step="'+esc(s.id)+'" aria-label="Quick adjust set '+(i+1)+'">';
+        h += '<div class="step-grp"><button type="button" class="step-btn" data-act="stepreps" data-delta="-1" aria-label="Decrease '+rLbl.toLowerCase()+' by 1">−1</button><span class="step-lbl">'+rLbl+'</span><button type="button" class="step-btn" data-act="stepreps" data-delta="1" aria-label="Increase '+rLbl.toLowerCase()+' by 1">+1</button></div>';
+        h += '<div class="step-grp"><button type="button" class="step-btn" data-act="stepwt" data-delta="-1" aria-label="Decrease weight by '+wStep+' kg">−'+wStep+'</button><span class="step-lbl">'+wLbl+'</span><button type="button" class="step-btn" data-act="stepwt" data-delta="1" aria-label="Increase weight by '+wStep+' kg">+'+wStep+'</button></div>';
+        h += '</div>';
+      }
 
       var metaParts = [];
       if(prHit) metaParts.push('<span class="pr-pill">🏆 PR</span>');
@@ -2071,24 +2155,71 @@ function dropOldBooks(today){
   });
 }
 
-// A new day opens on the next session, and Pull Day 2 leads to the next week.
-// Unsaved work always stays on screen.
+// A new day always opens on today's Workout tab and next session (Pull Day 2
+// leads to the next week). Same-day tab state and unsaved work stay intact.
 function advanceToNext(){
   var today = dateKey();
   if(state.openedDay === today) return false;
   state.openedDay = today;
   dropOldBooks(today);
+  var switchedTab = state.tab !== "workout";
+  state.tab = "workout";
   var current = state.books[bkey()];
-  if(current && hasUnsavedWork(current, bkey())) return false;
+  if(current && hasUnsavedWork(current, bkey())){
+    if(switchedTab) sessionChanged();
+    return switchedTab;
+  }
   var next = nextSession(today);
-  if(!next) return false;
+  if(!next){
+    if(switchedTab) sessionChanged();
+    return switchedTab;
+  }
   var key = next.week+":"+next.sessionId, old = state.books[key];
   if(old && linkedEntryFor(old, key) && !hasUnsavedWork(old, key)) delete state.books[key];
-  if(state.tab === "summary" || state.tab === "history") state.tab = "workout";
   state.week = next.week;
   state.sessionId = next.sessionId;
   sessionChanged();
   return true;
+}
+
+function autoAdvanceAfterTick(b, exId){
+  requestAnimationFrame(function(){
+    if(state.tab !== "workout") return;
+    var exIdx = b.exercises.findIndex(function(e){ return e.id === exId; });
+    if(exIdx < 0) return;
+    var ex = b.exercises[exIdx];
+    var hdr = document.querySelector("header.top");
+    var nav = document.querySelector("nav.tabs");
+    var topSafe = (hdr ? hdr.getBoundingClientRect().bottom : 0) + 12;
+    var botSafe = (nav ? nav.getBoundingClientRect().top : window.innerHeight) - 12;
+    var nextSet = ex.sets.find(function(s){ return !s.done; });
+    if(nextSet){
+      var rowEl = app.querySelector('[data-set="'+nextSet.id+'"]');
+      var stepEl = app.querySelector('[data-set-step="'+nextSet.id+'"]');
+      if(!rowEl) return;
+      var top = rowEl.getBoundingClientRect().top;
+      var bot = (stepEl || rowEl).getBoundingClientRect().bottom;
+      if(bot > botSafe){
+        window.scrollBy({ top: bot - botSafe + 16, behavior: "smooth" });
+      } else if(top < topSafe){
+        window.scrollBy({ top: top - topSafe - 12, behavior: "smooth" });
+      }
+      return;
+    }
+    // Exercise finished: smoothly bring the next unfinished exercise into view.
+    var nextEx = null;
+    for(var i = exIdx + 1; i < b.exercises.length; i++){
+      if(b.exercises[i].sets.some(function(s){ return !s.done; })){ nextEx = b.exercises[i]; break; }
+    }
+    if(!nextEx) return;
+    var nextExEl = app.querySelector('section[data-ex="'+nextEx.id+'"]');
+    if(!nextExEl) return;
+    var rect = nextExEl.getBoundingClientRect();
+    if(rect.top < topSafe || rect.top > botSafe - 120){
+      var targetY = Math.max(0, window.scrollY + rect.top - topSafe);
+      window.scrollTo({ top: targetY, behavior: "smooth" });
+    }
+  });
 }
 
 function findSet(exId, setId, create){
@@ -2173,6 +2304,21 @@ app.addEventListener("change", function(ev){
   }
 });
 
+app.addEventListener("focusin", function(ev){
+  var el = ev.target;
+  if(!el.dataset || (el.dataset.f !== "reps" && el.dataset.f !== "weight")) return;
+  var exEl = el.closest("[data-ex]"), setEl = el.closest("[data-set]");
+  if(!exEl || !setEl || setEl.classList.contains("done")) return;
+  var exId = exEl.dataset.ex, setId = setEl.dataset.set;
+  if(!ui.activeSetByEx) ui.activeSetByEx = {};
+  ui.activeSetByEx[exId] = setId;
+  var bar = exEl.querySelector(".step-bar");
+  if(bar && bar.dataset.setStep !== setId){
+    bar.dataset.setStep = setId;
+    setEl.insertAdjacentElement("afterend", bar);
+  }
+});
+
 app.addEventListener("input", function(ev){
   var el = ev.target;
   ui.lastToggle = null;
@@ -2186,9 +2332,11 @@ app.addEventListener("input", function(ev){
     if(!r) return;
     r.s[el.dataset.f] = el.value;
     var def = defOf(r.ex);
-    var err = invalidSet(r.s.done ? r.s : asShown(r.ex, r.s), def);
+    var lhI = lastFromHistoryLoose(r.ex.name, r.b);
+    var shownI = r.s.done ? r.s : asShown(r.ex, r.s, lhI);
+    var err = invalidSet(shownI, def);
     if(r.s.done || setEl.classList.contains("invalid")) showError(setEl, err);
-    setEl.classList.toggle("ready", !r.s.done && r.s.reps.trim()!=="" && !err);
+    setEl.classList.toggle("ready", !r.s.done && shownI.reps.trim()!=="" && !err);
     save();
     updateStats();
     return;
@@ -2237,6 +2385,23 @@ app.addEventListener("click", function(ev){
     return;
   }
 
+  if(act === "stepreps" || act === "stepwt"){
+    var barEl = btn.closest("[data-set-step]");
+    var targetSetId = barEl && barEl.dataset.setStep;
+    var delta = Number(btn.dataset.delta) || 0;
+    if(!exEl || !targetSetId || !delta) return;
+    var rs = findSet(exEl.dataset.ex, targetSetId, true);
+    if(!rs || rs.s.done) return;
+    var defS = defOf(rs.ex);
+    var lhS = lastFromHistoryLoose(rs.ex.name, rs.b);
+    if(act === "stepreps") rs.s.reps = stepRepsValue(rs.ex, rs.s, defS, lhS, delta);
+    else rs.s.weight = stepWeightValue(rs.ex, rs.s, defS, lhS, delta);
+    if(!ui.activeSetByEx) ui.activeSetByEx = {};
+    ui.activeSetByEx[rs.ex.id] = targetSetId;
+    render();
+    return;
+  }
+
   if(act === "toggle"){
     var setEl = btn.closest("[data-set]");
     var setId = setEl.dataset.set;
@@ -2248,14 +2413,16 @@ app.addEventListener("click", function(ev){
     if(!r) return;
     var wasDone = r.s.done;
     if(!r.s.done){
-      var shown = asShown(r.ex, r.s).weight;
-      var error = invalidSet(asShown(r.ex, r.s), defOf(r.ex));
+      var lhT = lastFromHistoryLoose(r.ex.name, r.b);
+      var shown = asShown(r.ex, r.s, lhT);
+      var error = invalidSet(shown, defOf(r.ex));
       if(error){
         showError(setEl, error);
         setEl.querySelector('[data-f="'+error.field+'"]').focus();
         return;
       }
-      r.s.weight = shown;
+      r.s.reps = shown.reps;
+      r.s.weight = shown.weight;
       var now = Date.now();
       var past = isPastWorkout(r.b) || !!(r.b.finishedAt && r.s.prevDoneAt);
       r.s.restStartAt = past ? (r.s.prevRestStartAt||null) : (r.b.restStart != null && r.b.lastDoneAt != null && r.b.restStart > r.b.lastDoneAt) ? r.b.restStart : null;
@@ -2264,6 +2431,7 @@ app.addEventListener("click", function(ev){
       if(!past){ r.b.finishedAt = null; primeAudio(); }
       if(!r.b.startedAt) r.b.startedAt = now;
       ui.restAlertedFor = null;
+      if(ui.activeSetByEx && ui.activeSetByEx[r.ex.id] === setId) delete ui.activeSetByEx[r.ex.id];
     } else {
       r.s.done = false;
       r.s.prevDoneAt = r.s.doneAt;
@@ -2279,6 +2447,7 @@ app.addEventListener("click", function(ev){
     if(restored && (!wasDone || ev.detail > 0)){
       try { restored.focus({ preventScroll:true }); } catch(e){ restored.focus(); }
     }
+    if(!wasDone && r.s.done) autoAdvanceAfterTick(r.b, r.ex.id);
     return;
   }
 
@@ -2292,7 +2461,10 @@ app.addEventListener("click", function(ev){
     exLast.sets.forEach(function(s){
       if(isWarmup(s)) return;
       var src = lh.done[Math.min(workIdx, lh.done.length - 1)];
-      if(src && !s.done && !s.weight.trim()) s.weight = src.weight;
+      if(src && !s.done){
+        if(!s.weight.trim() && src.weight != null) s.weight = src.weight;
+        if(!s.reps.trim() && src.reps != null) s.reps = src.reps;
+      }
       workIdx++;
     });
     render();

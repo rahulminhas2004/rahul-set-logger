@@ -1780,5 +1780,180 @@ check("CSV export leaves e1rm_kg blank for warm-up rows while exporting it for w
   assert.equal(workingCols[9], "93.3");
 });
 
+check("ghost reps and weight carry from previous completed set and last session for 1-tap tick", async p => {
+  await at(p, "2026-06-01T10:00:00Z");
+  await log(p, "10", "70", 0);
+
+  // Set 2 immediately shows ghost placeholders 10 and 70 and commits with a single tap on ✓
+  assert.equal(await row(p, 1).locator('[data-f="reps"]').getAttribute("placeholder"), "10");
+  assert.equal(await row(p, 1).locator('[data-f="weight"]').getAttribute("placeholder"), "70");
+  assert.equal(await row(p, 1).evaluate(el => el.classList.contains("ready")), true);
+  await row(p, 1).locator(".chk").click();
+  assert.equal(await p.innerText("#volV"), "1,400 kg");
+
+  // Manual typing still overrides carried reps seamlessly
+  await row(p, 2).locator('[data-f="reps"]').fill("9");
+  await row(p, 2).locator(".chk").click();
+  assert.equal(await p.innerText("#volV"), "2,030 kg");
+  await finish(p);
+
+  // Next week pulls matching set reps + weight as ghosts from last session for 1-tap ✓
+  await at(p, "2026-06-08T10:00:00Z");
+  await pick(p, 2, "tue");
+  assert.equal(await row(p, 0).locator('[data-f="reps"]').getAttribute("placeholder"), "10");
+  assert.equal(await row(p, 0).locator('[data-f="weight"]').getAttribute("placeholder"), "70");
+  await row(p, 0).locator(".chk").click();
+  assert.equal(await p.innerText("#volV"), "700 kg");
+});
+
+check("Copy last session fills both weights and reps into open sets without touching typed values", async p => {
+  await at(p, "2026-06-01T10:00:00Z");
+  await log(p, "10", "70", 0);
+  await log(p, "9", "70", 1);
+  await log(p, "8", "65", 2);
+  await finish(p);
+
+  await at(p, "2026-06-08T10:00:00Z");
+  await pick(p, 2, "tue");
+  const copyBtn = p.locator('[data-act="copylast"]').first();
+  assert.match(await copyBtn.innerText(), /Copy last session/);
+  // Pre-type reps on set 3 to make sure Copy last session respects existing input
+  await row(p, 2).locator('[data-f="reps"]').fill("11");
+  await copyBtn.click();
+
+  assert.equal(await row(p, 0).locator('[data-f="reps"]').inputValue(), "10");
+  assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "70");
+  assert.equal(await row(p, 1).locator('[data-f="reps"]').inputValue(), "9");
+  assert.equal(await row(p, 1).locator('[data-f="weight"]').inputValue(), "70");
+  assert.equal(await row(p, 2).locator('[data-f="reps"]').inputValue(), "11");
+  assert.equal(await row(p, 2).locator('[data-f="weight"]').inputValue(), "65");
+});
+
+check("compact steppers adjust reps by 1 and weight by 2.5 kg (compounds) or 1.25 kg (isolations), BW, and /side", async p => {
+  // Compound (Hack squat): ±1 reps, ±2.5 kg
+  const hack = exercise(p, "Hack squat");
+  await hack.locator('[data-act="stepreps"][data-delta="1"]').click();
+  await hack.locator('[data-act="stepreps"][data-delta="1"]').click();
+  assert.equal(await row(p, 0).locator('[data-f="reps"]').inputValue(), "9");
+  await hack.locator('[data-act="stepreps"][data-delta="-1"]').click();
+  assert.equal(await row(p, 0).locator('[data-f="reps"]').inputValue(), "8");
+
+  await hack.locator('[data-act="stepwt"][data-delta="1"]').click();
+  await hack.locator('[data-act="stepwt"][data-delta="1"]').click();
+  assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "5");
+  await hack.locator('[data-act="stepwt"][data-delta="-1"]').click();
+  assert.equal(await row(p, 0).locator('[data-f="weight"]').inputValue(), "2.5");
+
+  // Isolation (Overhead rope extension on Push Day 1): ±1.25 kg
+  await pick(p, 1, "push1");
+  const oh = exercise(p, "Overhead rope extension");
+  assert.equal(await oh.locator('[data-act="stepwt"][data-delta="1"]').innerText(), "+1.25");
+  await oh.locator(".set").first().locator('[data-f="weight"]').fill("12.5");
+  await oh.locator('[data-act="stepwt"][data-delta="1"]').click();
+  assert.equal(await oh.locator(".set").first().locator('[data-f="weight"]').inputValue(), "13.75");
+
+  // Bodyweight (Pull-up on Pull Day 1): BW -> BW+2.5 -> BW -> BW-2.5
+  await pick(p, 1, "pull1");
+  const pu = exercise(p, "Bodyweight pull-up");
+  await pu.locator('[data-act="stepwt"][data-delta="1"]').click();
+  assert.equal(await pu.locator(".set").first().locator('[data-f="weight"]').inputValue(), "BW+2.5");
+  await pu.locator('[data-act="stepwt"][data-delta="-1"]').click();
+  assert.equal(await pu.locator(".set").first().locator('[data-f="weight"]').inputValue(), "BW");
+  await pu.locator('[data-act="stepwt"][data-delta="-1"]').click();
+  assert.equal(await pu.locator(".set").first().locator('[data-f="weight"]').inputValue(), "BW-2.5");
+
+  // Per-side (45-degree leg press on Lower Day 2): preserves /side suffix
+  await pick(p, 1, "thu");
+  const lp = exercise(p, "45-degree leg press");
+  await lp.locator(".set").first().locator('[data-f="weight"]').fill("50/side");
+  await lp.locator('[data-act="stepwt"][data-delta="1"]').click();
+  assert.equal(await lp.locator(".set").first().locator('[data-f="weight"]').inputValue(), "52.5/side");
+});
+
+check("auto-advance smoothly brings the next unfinished exercise into view when an exercise finishes", async p => {
+  await p.setViewportSize({ width: 390, height: 844 });
+  await log(p, "10", "70", 0);
+  await row(p, 1).locator(".chk").click();
+  await row(p, 2).locator(".chk").click();
+  await p.waitForTimeout(450);
+  const inView = await p.evaluate(() => {
+    const hdr = document.querySelector("header.top").getBoundingClientRect().bottom;
+    const nav = document.querySelector("nav.tabs").getBoundingClientRect().top;
+    const nextEx = document.querySelectorAll("section.ex")[1].getBoundingClientRect();
+    return nextEx.top >= hdr - 5 && nextEx.top < nav - 60;
+  });
+  assert.equal(inView, true, "next unfinished exercise should be scrolled comfortably into view");
+});
+
+test("44px minimum touch targets and zero horizontal overflow across 375px, 390px, and 430px iPhones", async t => {
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  await p.goto(url);
+
+  for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 430, height: 932 }]) {
+    await p.setViewportSize(vp);
+    await tab(p, "workout");
+    // Check 44px minimum touch targets
+    const boxes = {
+      finish: await p.locator("#finishBtn").boundingBox(),
+      plate: await p.locator("#plateBtn").boundingBox(),
+      settings: await p.locator("#settingsBtn").boundingBox(),
+      setNum: await p.locator(".set .n").first().boundingBox(),
+      stepBtn: await p.locator(".step-btn").first().boundingBox()
+    };
+    assert.ok(boxes.finish.height >= 44, `Finish height ${boxes.finish.height} < 44 at ${vp.width}px`);
+    assert.ok(boxes.plate.height >= 44 && boxes.plate.width >= 44, `Plate icon too small at ${vp.width}px`);
+    assert.ok(boxes.settings.height >= 44 && boxes.settings.width >= 44, `Settings icon too small at ${vp.width}px`);
+    assert.ok(boxes.setNum.height >= 44 && boxes.setNum.width >= 44, `Set number ${boxes.setNum.width}x${boxes.setNum.height} < 44 at ${vp.width}px`);
+    assert.ok(boxes.stepBtn.height >= 44 && boxes.stepBtn.width >= 44, `Stepper ${boxes.stepBtn.width}x${boxes.stepBtn.height} < 44 at ${vp.width}px`);
+
+    // Zero overflow on Workout (default + RIR column enabled)
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `Workout overflow at ${vp.width}px`);
+    await p.click("#settingsBtn");
+    await p.locator('[data-act="pref"][data-k="showRir"]').click();
+    await p.click('[data-act="closemodal"]');
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `Workout+RIR overflow at ${vp.width}px`);
+    await p.click("#settingsBtn");
+    await p.locator('[data-act="pref"][data-k="showRir"]').click();
+    await p.click('[data-act="closemodal"]');
+
+    // Check Dinner swap button >= 44px and zero overflow on Meals
+    await tab(p, "meals");
+    const swapBox = await p.locator('[data-meal="dinner"] [data-act="mealswap"]').boundingBox();
+    assert.ok(swapBox.height >= 44, `Dinner swap height ${swapBox.height} < 44 at ${vp.width}px`);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `Meals overflow at ${vp.width}px`);
+  }
+  assert.deepEqual(errors, []);
+});
+
+check("new day always opens on today's Workout tab while same-day reloads keep the active tab", async p => {
+  await at(p, "2026-06-10T10:00:00Z");
+  await log(p, "10", "70", 0);
+  await finish(p);
+  await tab(p, "meals");
+  await p.locator(".mchk").first().click();
+
+  // Same-day reload stays on Meals tab
+  await p.reload();
+  assert.equal(await p.locator('[data-tab="meals"]').getAttribute("aria-current"), "page");
+
+  // Next calendar day opens directly on Workout tab for today's next session (armback after tue)
+  await at(p, "2026-06-11T08:00:00Z");
+  await p.reload();
+  assert.equal(await p.locator('[data-tab="workout"]').getAttribute("aria-current"), "page");
+  assert.equal(await where(p), "1armback");
+
+  // Also test new day via visibilitychange when user left app on Meals without finishing a new workout
+  await tab(p, "meals");
+  await p.locator(".mchk").first().click();
+  await at(p, "2026-06-12T08:00:00Z");
+  await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  assert.equal(await p.locator('[data-tab="workout"]').getAttribute("aria-current"), "page");
+});
+
+
 
 
