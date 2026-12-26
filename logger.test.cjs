@@ -1533,25 +1533,40 @@ check("locking the phone sends straight away, and a wrong code or disconnecting 
   assert.equal(api.got.length, 3);
 });
 
-check("Deload week toggle shows recovery banner and half-set cues on direct arm exercises", async p => {
+check("Deload week toggle reduces planned direct arm set rows and totals cleanly", async p => {
   await pick(p, 1, "push1");
   assert.equal(await p.locator("#deloadBanner").count(), 0);
+  assert.equal(await p.innerText("#setsV"), "0 / 18");
+  assert.equal(await exercise(p, "Overhead rope extension").locator(".set").count(), 4);
+
   await p.click("#settingsBtn");
   await p.locator('[data-act="pref"][data-k="deload"]').click();
   await p.locator('[data-act="closemodal"]').click();
 
   assert.equal(await p.locator("#deloadBanner").count(), 1);
-  assert.match(await exercise(p, "Overhead rope extension").locator(".target").innerText(), /Deload: 2 sets/);
-  assert.match(await exercise(p, "Machine preacher curl").locator(".target").innerText(), /Deload: 2 sets/);
-  assert.doesNotMatch(await exercise(p, "Incline dumbbell press").locator(".target").innerText(), /Deload:/);
-  // Non-destructive: all 4 set rows remain available
-  assert.equal(await exercise(p, "Overhead rope extension").locator(".set").count(), 4);
+  assert.equal(await p.innerText("#setsV"), "0 / 14");
+  assert.equal(await exercise(p, "Overhead rope extension").locator(".set").count(), 2);
+  assert.equal(await exercise(p, "Machine preacher curl").locator(".set").count(), 2);
+  assert.equal(await exercise(p, "Incline dumbbell press").locator(".set").count(), 3);
+  assert.match(await exercise(p, "Overhead rope extension").locator(".target").innerText(), /^2×10–15 .*Deload$/);
+  assert.equal(await exercise(p, "Overhead rope extension").locator(".ex-badge").innerText(), "0 / 2");
+  assert.doesNotMatch(await exercise(p, "Incline dumbbell press").locator(".target").innerText(), /Deload/);
 
-  // Persists across reload and applies 1-set cue on 2-set arm splits (Arms & Demon Back)
+  // Persists across reload and halves 2-set arm splits on Arms & Demon Back to 1 set each
   await p.reload();
   assert.equal(await p.locator("#deloadBanner").count(), 1);
+  assert.equal(await p.innerText("#setsV"), "0 / 14");
   await pick(p, 1, "armback");
-  assert.match(await exercise(p, "Incline dumbbell curl").locator(".target").innerText(), /Deload: 1 set\b/);
+  assert.equal(await p.innerText("#setsV"), "0 / 17");
+  assert.equal(await exercise(p, "Incline dumbbell curl").locator(".set").count(), 1);
+  assert.match(await exercise(p, "Incline dumbbell curl").locator(".target").innerText(), /^1×10–15 .*Deload$/);
+
+  // Turning Deload OFF restores full set rows and planned totals
+  await p.click("#settingsBtn");
+  await p.locator('[data-act="pref"][data-k="deload"]').click();
+  await p.locator('[data-act="closemodal"]').click();
+  assert.equal(await p.innerText("#setsV"), "0 / 21");
+  assert.equal(await exercise(p, "Incline dumbbell curl").locator(".set").count(), 2);
 });
 
 check("tapping Finish with zero sets shows a clear helper banner in Summary", async p => {
@@ -1661,5 +1676,109 @@ check("Meals tab shows per-meal macros and updates daily totals live as meals ar
   await p.click("#mealAll");
   assert.match(await totals(), /2,025[\s\S]*\/ 2,025 kcal[\s\S]*131 g[\s\S]*\/ 131 g[\s\S]*239 g[\s\S]*\/ 239 g[\s\S]*59 g[\s\S]*\/ 59 g/);
 });
+
+check("Dinner chicken-and-rice swap toggle updates macros, daily totals, persistence per day, and logs", async p => {
+  await at(p, "2026-06-10T12:00:00Z");
+  await p.reload();
+  await tab(p, "meals");
+  const totals = () => p.innerText("#macroTotals");
+  const dinnerMacros = () => p.locator('[data-meal="dinner"] .meal-macros').innerText();
+
+  // Default egg dinner
+  assert.match(await dinnerMacros(), /490 kcal[\s\S]*32 g P[\s\S]*47 g C[\s\S]*18 g F/);
+  assert.match(await totals(), /0[\s\S]*\/ 2,025 kcal[\s\S]*0 g[\s\S]*\/ 131 g/);
+
+  // Toggle Dinner swap ON -> chicken & rice (520 kcal, 39 g P, 45 g C, 19 g F; daily target 2,055 / 138 / 237 / 60)
+  await p.locator('[data-meal="dinner"] [data-act="mealswap"]').click();
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "Dinner swap button must not overflow");
+  assert.match(await dinnerMacros(), /520 kcal[\s\S]*39 g P[\s\S]*45 g C[\s\S]*19 g F/);
+  assert.match(await p.locator('[data-meal="dinner"] .items').innerText(), /105 g cooked chicken breast/);
+  assert.match(await totals(), /0[\s\S]*\/ 2,055 kcal[\s\S]*0 g[\s\S]*\/ 138 g[\s\S]*0 g[\s\S]*\/ 237 g[\s\S]*0 g[\s\S]*\/ 60 g/);
+
+  // Tick all 4 meals -> eaten totals reflect chicken dinner and persist across reload
+  await p.click("#mealAll");
+  assert.match(await totals(), /2,055[\s\S]*\/ 2,055 kcal[\s\S]*138 g[\s\S]*\/ 138 g[\s\S]*237 g[\s\S]*\/ 237 g[\s\S]*60 g[\s\S]*\/ 60 g/);
+  await p.reload();
+  await tab(p, "meals");
+  assert.equal((await read(p)).mealsByDate["2026-06-10"].dinner.swapped, true);
+  assert.match(await totals(), /2,055[\s\S]*\/ 2,055 kcal[\s\S]*138 g[\s\S]*\/ 138 g/);
+
+  // Previous day remains independent on the egg dinner
+  await p.click("#mealPrev");
+  assert.match(await dinnerMacros(), /490 kcal[\s\S]*32 g P[\s\S]*47 g C[\s\S]*18 g F/);
+  assert.match(await totals(), /0[\s\S]*\/ 2,025 kcal[\s\S]*0 g[\s\S]*\/ 131 g/);
+
+  // Exported Summary log mentions chicken & rice swap
+  await p.click("#mealNext");
+  await tab(p, "summary");
+  assert.match(await p.innerText("#logPre"), /Dinner \(chicken & rice swap\): eaten/);
+});
+
+check("coach sync stops retrying automatically after HTTP 405 and shows a clear Netlify-only message", async p => {
+  online(p);
+  api.status = 405;
+  await connect(p);
+  await api.wait(1);
+  await status(p, /only available on the Netlify URL/i);
+  assert.equal(await p.locator("#syncStatus.bad").count(), 1);
+
+  // Subsequent edits, blur/hide, online events, and reload must NOT retry /api/log automatically
+  await tab(p, "workout");
+  await log(p, "10", "70", 0);
+  await p.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value:"hidden", configurable:true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    dispatchEvent(new Event("online"));
+  });
+  await p.waitForTimeout(250);
+  assert.equal(api.got.length, 1, "must not retry after HTTP 405");
+
+  await p.reload();
+  await tab(p, "history");
+  await status(p, /only available on the Netlify URL/i);
+  assert.equal(api.got.length, 1, "must not retry after reload");
+});
+
+check("completed sets require confirmation before changing set type", async p => {
+  await log(p, "10", "60", 0);
+  assert.equal(await p.innerText("#volV"), "600 kg");
+
+  // Dismissing confirmation keeps completed set as working (1) and preserves volume
+  p.once("dialog", d => d.dismiss());
+  await row(p, 0).locator(".n").click();
+  assert.equal(await row(p, 0).locator(".n").innerText(), "1");
+  assert.equal(await p.innerText("#volV"), "600 kg");
+
+  // Accepting confirmation converts it to Warm-up (W) and excludes it from working volume
+  p.once("dialog", d => d.accept());
+  await row(p, 0).locator(".n").click();
+  assert.equal(await row(p, 0).locator(".n").innerText(), "W");
+  assert.equal(await p.innerText("#volV"), "0 kg");
+});
+
+check("CSV export leaves e1rm_kg blank for warm-up rows while exporting it for working sets", async p => {
+  // Set 1 as Warm-up (10 x 40 kg), Set 2 as Working (10 x 70 kg)
+  await row(p, 0).locator(".n").click();
+  await log(p, "10", "40", 0);
+  await log(p, "10", "70", 1);
+  await finish(p);
+
+  const dl = p.waitForEvent("download");
+  await p.click("#exportCsvBtn");
+  const csv = fs.readFileSync(await (await dl).path(), "utf8").replace(/^\uFEFF/, "");
+  const lines = csv.trim().split(/\r?\n/);
+  assert.equal(lines.length, 3);
+  const cols = line => line.split(",");
+  // Columns: date,week,session,exercise,set_number,set_type,reps,weight,volume_kg,e1rm_kg,rir,rest_sec
+  const warmupCols = cols(lines[1]);
+  const workingCols = cols(lines[2]);
+  assert.equal(warmupCols[5], "warmup");
+  assert.equal(warmupCols[8], "0");
+  assert.equal(warmupCols[9], "", "warm-up row must have blank e1rm_kg");
+  assert.equal(workingCols[5], "working");
+  assert.equal(workingCols[8], "700");
+  assert.equal(workingCols[9], "93.3");
+});
+
 
 

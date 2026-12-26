@@ -41,10 +41,28 @@ function sessionById(id){ for(var i=0;i<SESSIONS.length;i++) if(SESSIONS[i].id==
 // Every week is the same and the weeks never run out. A row with 0 sets is a
 // retired exercise kept so old History still reads.
 function planned(def){ return def.sets > 0; }
+function isDirectArmDef(def){
+  return !!(def && def.kind === "isolation" && def.muscles && (def.muscles[0] === "Biceps" || def.muscles[0] === "Triceps"));
+}
+function plannedSetsFor(def, deload){
+  if(!def) return 0;
+  var base = Number(def.sets) || 0;
+  if(base <= 0) return 0;
+  if(deload && isDirectArmDef(def)) return Math.max(1, Math.round(base / 2));
+  return base;
+}
 var PLANNED = SESSIONS.filter(function(s){ return s.exercises.some(planned); });
 function currentProgram(){
   var s = sessionById(state.sessionId);
-  return { id:s.id, label:s.label, exercises:s.exercises.filter(planned) };
+  var deload = !!getPrefs().deload;
+  return {
+    id:s.id,
+    label:s.label,
+    exercises:s.exercises.filter(planned).map(function(def){
+      var n = plannedSetsFor(def, deload);
+      return n === def.sets ? def : Object.assign({}, def, { sets:n });
+    })
+  };
 }
 function planOf(x){ return (x && x.plan) || 1; }
 
@@ -136,7 +154,7 @@ function parseBackup(raw){
   function meals(m){
     check(object(m));
     Object.keys(m).forEach(function(k){
-      check(object(m[k]) && typeof m[k].eaten==="boolean" && typeof m[k].note==="string");
+      check(object(m[k]) && typeof m[k].eaten==="boolean" && typeof m[k].note==="string" && (m[k].swapped==null || typeof m[k].swapped==="boolean"));
     });
   }
   check(object(data) && data.v===1 && validKey(data.week+":"+data.sessionId));
@@ -268,7 +286,16 @@ function save(replacement){
 // Kept apart from the log, so the code never ends up in an exported backup.
 var SYNC_KEY = KEY + "_sync";
 var SYNC_DELAY_MS = 10000, SYNC_GAP_MS = 120000;
-var syncTimer = null, syncing = false, syncError = "";
+var syncTimer = null, syncing = false, syncError = "", syncUnsupported = false;
+function isStaticSyncHost(){
+  return /(^|\.)github\.io$/i.test(location.hostname || "");
+}
+function syncUnavailableMsg(){
+  return "Online coach sync is only available on the Netlify URL (rahul-set-logger.netlify.app).";
+}
+function isSyncUnavailable(sync){
+  return isStaticSyncHost() || syncUnsupported || !!(sync && sync.unsupported);
+}
 function getSync(){
   try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch(e){ return {}; }
 }
@@ -281,20 +308,30 @@ function setSync(next){
 }
 function logChanged(){
   var sync = getSync();
-  if(!sync.code) return;
+  if(!sync.code || isSyncUnavailable(sync)) return;
   if(!sync.pending){ sync.pending = true; setSync(sync); }
   scheduleSync();
 }
 function scheduleSync(){
   var sync = getSync();
-  if(!sync.code || !sync.pending) return;
+  if(!sync.code || !sync.pending || isSyncUnavailable(sync)) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(sendLog, Math.max(SYNC_DELAY_MS, (sync.sentAt||0) + SYNC_GAP_MS - Date.now()));
 }
-async function sendLog(){
+async function sendLog(manual){
   var sync = getSync(), sent = storedRaw;
-  if(!sync.code || !sync.pending || syncing || storageIssue || !sent) return;
+  if(!sync.code || syncing || storageIssue || !sent) return;
+  if(manual !== true && (!sync.pending || isSyncUnavailable(sync))) return;
   clearTimeout(syncTimer);
+  if(isStaticSyncHost()){
+    syncUnsupported = true;
+    syncError = syncUnavailableMsg();
+    sync.pending = false;
+    sync.unsupported = true;
+    setSync(sync);
+    showSync();
+    return;
+  }
   syncing = true;
   syncError = "";
   showSync();
@@ -306,21 +343,30 @@ async function sendLog(){
     var now = getSync();
     if(now.code !== sync.code) return;
     if(res.ok){
+      syncUnsupported = false;
+      delete now.unsupported;
       now.sentAt = Date.now();
       now.pending = localStorage.getItem(KEY) !== sent;
       setSync(now);
     } else if(res.status===401) syncError = "That code was not accepted. Disconnect, then enter it again.";
-    else syncError = "The online copy could not be updated. It will try again.";
+    else if(res.status===405){
+      syncUnsupported = true;
+      syncError = syncUnavailableMsg();
+      now.pending = false;
+      now.unsupported = true;
+      setSync(now);
+    } else syncError = "The online copy could not be updated. It will try again.";
   } catch(e){ syncError = "No connection. It will send when you are back online."; }
   finally {
     syncing = false;
     showSync();
-    if(!syncError) scheduleSync();
+    if(!syncError && !syncUnsupported) scheduleSync();
   }
 }
 function syncText(){
   var sync = getSync();
   if(syncing) return "Sending…";
+  if(isSyncUnavailable(sync)) return syncUnavailableMsg();
   if(syncError) return syncError;
   if(!sync.sentAt) return "Not sent yet.";
   var at = new Date(sync.sentAt);
@@ -329,15 +375,22 @@ function syncText(){
 function showSync(){
   var el = document.getElementById("syncStatus");
   if(!el) return;
+  var bad = !!syncError || isSyncUnavailable(getSync());
   el.textContent = syncText();
-  el.classList.toggle("bad", !!syncError);
+  el.classList.toggle("bad", bad);
 }
 function syncCard(){
-  var on = !!getSync().code;
+  var sync = getSync();
+  var on = !!sync.code;
+  var staticHost = isStaticSyncHost();
+  var unavail = isSyncUnavailable(sync);
+  if(staticHost && !on){
+    return '<div class="card"><h2>Online copy for your coach</h2><div class="status" id="syncStatus" role="status">'+esc(syncUnavailableMsg())+'</div><p class="foot-note">This static site cannot upload to /api/log. Use Export backup (JSON) below to share or move your log.</p></div>';
+  }
   return '<div class="card"><h2>Online copy for your coach</h2>'+(on
-    ? '<div class="status'+(syncError?' bad':'')+'" id="syncStatus" role="status">'+esc(syncText())+'</div><button class="btn block" id="syncNow">Send now</button><button class="btn block" id="syncOff">Disconnect</button>'
+    ? '<div class="status'+(syncError||unavail?' bad':'')+'" id="syncStatus" role="status">'+esc(syncText())+'</div>'+(staticHost?'':'<button class="btn block" id="syncNow">Send now</button>')+'<button class="btn block" id="syncOff">Disconnect</button>'
     : '<div class="bw-row"><input id="syncCode" placeholder="Your code" aria-label="Online copy code" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" aria-describedby="syncErr"><button class="btn sm" id="syncOn">Connect</button></div><div class="field-error" id="syncErr" role="alert"></div>')+
-    '<p class="foot-note">'+(on ? 'Workouts, meals and bodyweight are sent by themselves after you change them. Disconnecting stops this, but does not delete what was sent.' : 'Sends your workouts, meals and bodyweight to a private online copy that your coach can read. Only someone with the code can open it.')+'</p></div>';
+    '<p class="foot-note">'+(on ? (unavail ? 'Automatic syncing is paused on this host. Disconnect to clear the saved code.' : 'Workouts, meals and bodyweight are sent by themselves after you change them. Disconnecting stops this, but does not delete what was sent.') : 'Sends your workouts, meals and bodyweight to a private online copy that your coach can read. Only someone with the code can open it.')+'</p></div>';
 }
 
 function downloadFile(raw, filename, mime){
@@ -419,6 +472,38 @@ function book(create){
   return existing;
 }
 
+function applyDeloadToDrafts(){
+  var deload = !!getPrefs().deload;
+  ephemeralCache = { key:null, book:null };
+  Object.keys(state.books || {}).forEach(function(k){
+    var b = state.books[k];
+    if(!b || planOf(b) !== PLAN || linkedEntryFor(b, k)) return;
+    var sess = sessionById(k.split(":")[1]);
+    (b.exercises || []).forEach(function(ex){
+      if(ex.custom) return;
+      var base = (ex.defId && sess.exercises.find(function(d){ return d.id === ex.defId; }))
+        || (ex.defName && sess.exercises.find(function(d){ return d.name === ex.defName; }))
+        || null;
+      if(!base || !isDirectArmDef(base)) return;
+      var target = plannedSetsFor(base, deload);
+      ex.def = Object.assign({}, ex.def || snapDef(base), { sets:target });
+      var workCount = function(){ return ex.sets.filter(function(s){ return !isWarmup(s); }).length; };
+      while(workCount() > target){
+        var rmIdx = -1;
+        for(var i = ex.sets.length - 1; i >= 0; i--){
+          var s = ex.sets[i];
+          if(!isWarmup(s) && !s.done && !s.reps.trim() && !s.weight.trim()){ rmIdx = i; break; }
+        }
+        if(rmIdx < 0) break;
+        ex.sets.splice(rmIdx, 1);
+      }
+      while(workCount() < target){
+        ex.sets.push(emptySet());
+      }
+    });
+  });
+}
+
 function defOf(ex, sessId){
   if(!ex || ex.custom) return null;
   var def = programDef(ex, sessId);
@@ -449,14 +534,26 @@ function mealsForDate(dk, create){
   }
   return state.mealsByDate[dk];
 }
-function mealOf(m,id){ return (m && m[id]) || { eaten:false, note:"" }; }
+function mealEntry(eaten, note, swapped){
+  var out = { eaten:!!eaten, note:String(note||"") };
+  if(swapped) out.swapped = true;
+  return out;
+}
+function mealOf(m,id){
+  var st = m && m[id];
+  return st ? { eaten:!!st.eaten, note:String(st.note||""), swapped:!!st.swapped } : { eaten:false, note:"", swapped:false };
+}
+function mealMacrosOf(x, st){
+  if(st && st.swapped && x.swapMacros) return x.swapMacros;
+  return { kcal:x.kcal||0, p:x.p||0, c:x.c||0, f:x.f||0 };
+}
 function mergedMealsForHistory(h){
   var live = state.mealsByDate[h.dateKey];
   if(!live) return h.meals || {};
   var out = {};
   MEALS.forEach(function(m){
     var st = live[m.id] || (h.meals && h.meals[m.id]) || { eaten:false, note:"" };
-    out[m.id] = { eaten:!!st.eaten, note:String(st.note||"") };
+    out[m.id] = mealEntry(st.eaten, st.note, st.swapped);
   });
   return out;
 }
@@ -468,7 +565,7 @@ function syncMealsToHistory(dk){
     var copy = {};
     MEALS.forEach(function(m){
       var st = mealOf(live, m.id);
-      copy[m.id] = { eaten:!!st.eaten, note:String(st.note||"") };
+      copy[m.id] = mealEntry(st.eaten, st.note, st.swapped);
     });
     h.meals = copy;
   });
@@ -892,7 +989,8 @@ function logText(b, meals, opts){
     var st = mealOf(meals,m.id);
     var note = String(st.note||"").trim();
     if(!st.eaten && note==="") return;
-    lines.push("- "+m.name+": "+(st.eaten?"eaten":"not ticked")+(note!==""?" — "+note:""));
+    var swapTag = st.swapped && m.swapLabel ? " ("+m.swapLabel+")" : "";
+    lines.push("- "+m.name+swapTag+": "+(st.eaten?"eaten":"not ticked")+(note!==""?" — "+note:""));
   });
   return lines.join("\n");
 }
@@ -922,7 +1020,8 @@ function mealsDayText(dk, meals){
     var st = mealOf(meals,m.id);
     var note = String(st.note||"").trim();
     if(!st.eaten && note==="") return;
-    lines.push("- "+m.name+": "+(st.eaten?"eaten":"not ticked")+(note!==""?" — "+note:""));
+    var swapTag = st.swapped && m.swapLabel ? " ("+m.swapLabel+")" : "";
+    lines.push("- "+m.name+swapTag+": "+(st.eaten?"eaten":"not ticked")+(note!==""?" — "+note:""));
   });
   return lines.join("\n");
 }
@@ -941,8 +1040,9 @@ function exportHistoryCsv(){
       (ex.sets||[]).forEach(function(s, idx){
         if(!s.done) return;
         var ld = parseLoad(s, def);
-        var vol = (ld && (!def || def.unit!=="s") && !isWarmup(s)) ? (ld.kg * Number(s.reps)) : 0;
-        var est = strengthOf(s, def);
+        var wu = isWarmup(s);
+        var vol = (ld && (!def || def.unit!=="s") && !wu) ? (ld.kg * Number(s.reps)) : 0;
+        var est = wu ? null : strengthOf(s, def);
         rows.push([
           h.dateKey, h.week, sessLabel, ex.name, idx+1, s.kind||"working",
           s.reps, ld ? ld.label : s.weight, vol,
@@ -1252,7 +1352,7 @@ function drawModal(){
       { k:"restFlash", l:"Loud-gym screen flash", s:"Pulse a green border flash when rest target hits" },
       { k:"wakeLock", l:"Keep screen awake", s:"Prevent your phone from dimming during an active workout" },
       { k:"showRir", l:"Show RIR effort column", s:"Add optional Reps-in-Reserve (0–4) selector per set" },
-      { k:"deload", l:"Deload week (half arm sets)", s:"Show a half-set cue on direct biceps & triceps work so elbows recover (use every 6–8 weeks)" }
+      { k:"deload", l:"Deload week (half arm sets)", s:"Halve planned direct biceps & triceps sets so elbows recover (use every 6–8 weeks)" }
     ];
     var sh = '<div class="sheet-head"><h2 id="modalTitle">Workout settings</h2><button class="btn sm" data-act="closemodal">Done</button></div>';
     rows.forEach(function(r){
@@ -1287,7 +1387,7 @@ function renderWorkout(){
       : 'This is your saved workout from <b>'+esc(fmtDate(logDay))+'</b>. Edits here update that entry.<div class="banner-actions"><button class="btn sm" id="startFresh">Start a new workout</button></div>')+'</div>';
   }
   if(isDeload){
-    h += '<div class="banner warn" id="deloadBanner"><b>Deload week active</b> — do half the direct biceps &amp; triceps sets (2 instead of 4; 1 instead of 2) to let elbows and tendons recover. Turn off in Settings next week.</div>';
+    h += '<div class="banner warn" id="deloadBanner"><b>Deload week active</b> — direct biceps &amp; triceps sets are halved (2 instead of 4; 1 instead of 2) so elbows and tendons recover. Turn off in Settings next week.</div>';
   }
 
   // Session muscle preview pills (shows which muscles today hits & lights them emerald once trained)
@@ -1319,9 +1419,8 @@ function renderWorkout(){
     var doneCount = workingSets.filter(function(s){ return s.done && !invalidSet(s, def); }).length;
     var allDone = workingSets.length > 0 && doneCount === workingSets.length;
     var badgeCls = allDone ? "done" : (doneCount > 0 ? "active" : "");
-    var isDirectArm = !!(def && def.kind === "isolation" && def.muscles && (def.muscles[0] === "Biceps" || def.muscles[0] === "Triceps"));
-    var deloadSets = Math.max(1, Math.round((def && def.sets || workingSets.length) / 2));
-    var deloadNote = (isDeload && isDirectArm) ? " · Deload: "+deloadSets+(deloadSets===1?" set":" sets") : "";
+    var isDirectArm = isDirectArmDef(def);
+    var deloadNote = (isDeload && isDirectArm) ? " · Deload" : "";
     var target = def ? (ex.swappedFrom ? workingSets.length : def.sets)+"×"+def.reps+" · rest "+def.rest+deloadNote+(ex.swappedFrom?" · swapped from "+ex.swappedFrom:"") : "Added exercise · rest as needed";
     var prId = prSetId(ex, def, priorBestForExercise(ex.name, b));
 
@@ -1381,7 +1480,7 @@ function renderWorkout(){
       var badgeLabel = kind==="warmup" ? "W" : (kind==="drop" ? "D" : String(workNum));
 
       h += '<div class="set'+(s.done?' done':'')+(kind==="warmup"?' warmup':'')+(kind==="drop"?' drop':'')+(err?' invalid':'')+(ready?' ready':'')+'" data-set="'+esc(s.id)+'">';
-      h += '<button type="button" class="n" data-act="settype" title="Tap to switch Working / Warm-up / Drop set" aria-label="Set '+(i+1)+' type '+kind+'">'+badgeLabel+'</button>';
+      h += '<button type="button" class="n" data-act="settype" title="'+(s.done?'Completed set — tap to confirm changing set type':'Tap to switch Working / Warm-up / Drop set')+'" aria-label="Set '+(i+1)+' type '+kind+'">'+badgeLabel+'</button>';
       h += '<input inputmode="numeric" enterkeyhint="next" aria-label="'+unit+' set '+(i+1)+'" data-f="reps" value="'+esc(s.reps)+'" placeholder="'+(def?esc(def.reps):'reps')+'">';
       h += '<div class="x">×</div>';
       h += '<input type="text" inputmode="'+weightInputMode+'" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="'+(isAssist?'Assistance':'Weight')+' set '+(i+1)+'" data-f="weight" value="'+esc(s.weight)+'" placeholder="'+esc(wtPlaceholder)+'">';
@@ -1476,15 +1575,17 @@ function renderMeals(){
 
   var eatenM = { kcal:0, p:0, c:0, f:0 }, totalM = { kcal:0, p:0, c:0, f:0 };
   MEALS.forEach(function(x){
-    totalM.kcal += x.kcal || 0;
-    totalM.p += x.p || 0;
-    totalM.c += x.c || 0;
-    totalM.f += x.f || 0;
-    if(mealOf(m, x.id).eaten){
-      eatenM.kcal += x.kcal || 0;
-      eatenM.p += x.p || 0;
-      eatenM.c += x.c || 0;
-      eatenM.f += x.f || 0;
+    var st = mealOf(m, x.id);
+    var mm = mealMacrosOf(x, st);
+    totalM.kcal += mm.kcal;
+    totalM.p += mm.p;
+    totalM.c += mm.c;
+    totalM.f += mm.f;
+    if(st.eaten){
+      eatenM.kcal += mm.kcal;
+      eatenM.p += mm.p;
+      eatenM.c += mm.c;
+      eatenM.f += mm.f;
     }
   });
 
@@ -1505,16 +1606,30 @@ function renderMeals(){
 
   MEALS.forEach(function(x){
     var st = mealOf(m, x.id);
+    var mm = mealMacrosOf(x, st);
+    var isSwapped = !!(st.swapped && x.swapMacros);
+    var itemsText = isSwapped && x.swapItems ? x.swapItems : x.items;
     var macroHtml = x.kcal != null
       ? '<div class="meal-macros" aria-label="'+esc(x.name)+' macros">'
-        +'<span class="mtag cal">'+x.kcal+' kcal</span>'
-        +'<span class="mtag pro">'+x.p+' g P</span>'
-        +'<span class="mtag carb">'+x.c+' g C</span>'
-        +'<span class="mtag fat">'+x.f+' g F</span>'
+        +'<span class="mtag cal">'+mm.kcal+' kcal</span>'
+        +'<span class="mtag pro">'+mm.p+' g P</span>'
+        +'<span class="mtag carb">'+mm.c+' g C</span>'
+        +'<span class="mtag fat">'+mm.f+' g F</span>'
         +'</div>'
       : '';
-    h += '<div class="meal'+(st.eaten?' done':'')+'" data-meal="'+x.id+'"><div><h2>'+esc(x.name)+'</h2>'+macroHtml+'<div class="items">'+esc(x.items)+'</div>'+(x.swap?'<div class="swap">'+esc(x.swap)+'</div>':'')+'</div>';
+    var swapHtml = '';
+    if(x.swapMacros){
+      swapHtml = '<div class="meal-swap-row"><button type="button" class="chip'+(isSwapped?' accent':'')+'" data-act="mealswap" aria-pressed="'+isSwapped+'">'
+        +(isSwapped
+          ? '✓ Chicken &amp; rice active · Switch to eggs ('+x.kcal+' kcal)'
+          : '⇄ Swap to chicken &amp; rice ('+x.swapMacros.kcal+' kcal · '+x.swapMacros.p+' g P)')
+        +'</button></div>';
+    } else if(x.swap){
+      swapHtml = '<div class="swap">'+esc(x.swap)+'</div>';
+    }
+    h += '<div class="meal'+(st.eaten?' done':'')+'" data-meal="'+x.id+'"><div><h2>'+esc(x.name)+'</h2>'+macroHtml+'<div class="items">'+esc(itemsText)+'</div>'+(x.swapMacros?'':swapHtml)+'</div>';
     h += '<button class="mchk" data-act="meal" aria-pressed="'+st.eaten+'" aria-label="Mark '+esc(x.name)+' eaten">✓</button>';
+    if(x.swapMacros) h += swapHtml;
     h += '<textarea data-act="mealnote" placeholder="Optional note (what you actually ate)" aria-label="'+esc(x.name)+' note">'+esc(st.note)+'</textarea></div>';
   });
   h += '<p class="foot-note">Meals and bodyweight save per calendar day and stay synced with History. Use Prev/Next above to view rest days or past logs.</p>';
@@ -1631,13 +1746,15 @@ function renderProgressView(){
 
   // Weekly muscle set coverage scaled against the 7-day plan's true weekly targets
   var mCounts = weeklyMuscleSets(state.week, book(false));
+  var deloadOn = !!getPrefs().deload;
   var mTargets = {};
   MUSCLE_LIST.forEach(function(m){ mTargets[m] = 0; });
   PLANNED.forEach(function(s){
     s.exercises.filter(planned).forEach(function(def){
+      var n = plannedSetsFor(def, deloadOn);
       (def.muscles||[]).forEach(function(m, idx){
         if(mTargets[m] == null) mTargets[m] = 0;
-        mTargets[m] += idx === 0 ? def.sets : def.sets * 0.5;
+        mTargets[m] += idx === 0 ? n : n * 0.5;
       });
     });
   });
@@ -1856,7 +1973,7 @@ function saveToHistory(){
     };
   });
   var mealsCopy = {};
-  MEALS.forEach(function(x){ var s = mealOf(mm, x.id); mealsCopy[x.id] = { eaten:s.eaten, note:s.note||"" }; });
+  MEALS.forEach(function(x){ var s = mealOf(mm, x.id); mealsCopy[x.id] = mealEntry(s.eaten, s.note, s.swapped); });
   finishBook(bk);
   var es = elapsedSec(bk, t);
   var entry = {
@@ -2081,7 +2198,7 @@ app.addEventListener("input", function(ev){
     var m = mealsForDate(dk, true);
     var id = el.closest("[data-meal]").dataset.meal;
     var st = mealOf(m, id);
-    m[id] = { eaten:st.eaten, note:el.value };
+    m[id] = mealEntry(st.eaten, el.value, st.swapped);
     syncMealsToHistory(dk);
     save();
     return;
@@ -2111,8 +2228,11 @@ app.addEventListener("click", function(ev){
     var rt = findSet(exEl.dataset.ex, setElT.dataset.set, true);
     if(!rt) return;
     var order = ["working","warmup","drop"];
+    var kindNames = { working:"Working set", warmup:"Warm-up (W)", drop:"Drop set (D)" };
     var curIdx = order.indexOf(rt.s.kind || "working");
-    rt.s.kind = order[(curIdx + 1) % order.length];
+    var nextKind = order[(curIdx + 1) % order.length];
+    if(rt.s.done && !window.confirm("Change this completed set to "+kindNames[nextKind]+"?")) return;
+    rt.s.kind = nextKind;
     render();
     return;
   }
@@ -2294,7 +2414,7 @@ app.addEventListener("click", function(ev){
     if(btn.id === "mealAllUndo" && (!ui.mealsUndo || performance.now() - ui.mealsUndo.perf < 600)) return;
     var dkAll = ui.mealDate || dateKey(), mAll = mealsForDate(dkAll, true), eat = btn.id === "mealAll";
     var ids = eat ? MEALS.map(function(x){ return x.id; }).filter(function(x){ return !mealOf(mAll, x).eaten; }) : ui.mealsUndo.ids;
-    ids.forEach(function(x){ mAll[x] = { eaten:eat, note:mealOf(mAll, x).note||"" }; });
+    ids.forEach(function(x){ var cur = mealOf(mAll, x); mAll[x] = mealEntry(eat, cur.note, cur.swapped); });
     ui.mealsUndo = eat ? { day:dkAll, ids:ids, perf:performance.now() } : null;
     syncMealsToHistory(dkAll);
     render();
@@ -2308,8 +2428,20 @@ app.addEventListener("click", function(ev){
     var m = mealsForDate(dkMeal, true);
     var id = btn.closest("[data-meal]").dataset.meal;
     var st = mealOf(m, id);
-    m[id] = { eaten:!st.eaten, note:st.note||"" };
+    m[id] = mealEntry(!st.eaten, st.note, st.swapped);
     syncMealsToHistory(dkMeal);
+    render();
+    return;
+  }
+
+  if(act === "mealswap"){
+    if(rollover()) return;
+    var dkSwap = ui.mealDate || dateKey();
+    var mSwap = mealsForDate(dkSwap, true);
+    var idSwap = btn.closest("[data-meal]").dataset.meal;
+    var stSwap = mealOf(mSwap, idSwap);
+    mSwap[idSwap] = mealEntry(stSwap.eaten, stSwap.note, !stSwap.swapped);
+    syncMealsToHistory(dkSwap);
     render();
     return;
   }
@@ -2412,21 +2544,25 @@ app.addEventListener("click", function(ev){
       codeEl.focus();
       return;
     }
+    syncUnsupported = false;
     syncError = "";
     render(false);
-    sendLog();
+    sendLog(true);
     return;
   }
   if(btn.id === "syncNow"){
     var toSend = getSync();
+    syncUnsupported = false;
+    delete toSend.unsupported;
     toSend.pending = true;
     setSync(toSend);
-    sendLog();
+    sendLog(true);
     return;
   }
   if(btn.id === "syncOff"){
     clearTimeout(syncTimer);
     setSync(null);
+    syncUnsupported = false;
     syncError = "";
     render(false);
     return;
@@ -2470,6 +2606,7 @@ modalBackdrop.addEventListener("click", function(ev){
     var k = btn.dataset.k;
     if(!state.prefs) state.prefs = defaultPrefs();
     state.prefs[k] = !getPrefs()[k];
+    if(k === "deload") applyDeloadToDrafts();
     save();
     render(false);
   }
@@ -2586,7 +2723,7 @@ setInterval(onWake, 1000);
 // Only a return to the app may change the session, never the clock alone.
 function onReturn(){ if(!ui.modal && advanceToNext()) render(false); onWake(); }
 document.addEventListener("visibilitychange", function(){ if(document.visibilityState==="visible"){ onReturn(); scheduleSync(); } else { syncWakeLock(); sendLog(); } });
-window.addEventListener("online", sendLog);
+window.addEventListener("online", function(){ sendLog(); });
 window.addEventListener("pageshow", onReturn);
 
 function dataSignature(d){
