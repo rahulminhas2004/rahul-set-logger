@@ -15,6 +15,14 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+  }
+}
+</script>
 <style>
 :root{
   --bg:#090b10;
@@ -217,6 +225,10 @@ main{padding:4px 14px 24px}
 }
 .ex-badge.active{background:var(--blue-soft);color:var(--blue);border-color:rgba(108,184,255,.3)}
 .ex-badge.done{background:var(--green-bg);color:var(--green);border-color:var(--green-line)}
+.form-btn{
+  min-height:44px;min-width:44px;padding:0 11px;border-radius:11px;
+  font-size:12.5px;font-weight:650;line-height:1;gap:4px;
+}
 
 .note{margin-top:7px;font-size:12.5px;line-height:1.45;color:#a8caf0;overflow-wrap:anywhere}
 .note.hist{
@@ -559,6 +571,56 @@ pre.log{
 }
 .switch[aria-checked="true"]{background:var(--green-bg);border-color:var(--green-line)}
 .switch[aria-checked="true"]::after{transform:translateX(18px);background:var(--green)}
+
+/* 3D Form viewer modal */
+.sheet.form-sheet{padding:14px 14px calc(14px + env(safe-area-inset-bottom));max-height:90dvh}
+.sheet.form-sheet .sheet-head{align-items:flex-start;gap:8px}
+.form3d-head-title{min-width:0;flex:1}
+.form3d-head-title h2{margin:0;font-size:16.5px;font-weight:750;line-height:1.25;overflow-wrap:anywhere}
+.similar-pill{
+  display:inline-flex;align-items:center;margin-top:5px;
+  font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;
+  background:var(--amber-bg);border:1px solid var(--amber-line);color:var(--amber);
+}
+.form3d-stage{
+  position:relative;width:100%;height:min(44dvh,310px);min-height:230px;
+  border-radius:14px;overflow:hidden;border:1px solid var(--line-strong);
+  background:radial-gradient(circle at 50% 42%,#1d2536 0%,#0c1018 100%);
+}
+.form3d-stage[hidden]{display:none}
+.form3d-stage canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.form3d-stage canvas:active{cursor:grabbing}
+.form3d-drag-hint{
+  position:absolute;left:10px;bottom:8px;pointer-events:none;
+  font-size:11px;font-weight:600;color:rgba(243,245,249,.65);
+  background:rgba(9,11,16,.58);padding:3px 8px;border-radius:999px;
+}
+.form3d-spinner{
+  position:absolute;inset:0;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:10px;
+  background:rgba(12,16,24,.8);color:var(--text-soft);font-size:13px;font-weight:600;
+}
+.form3d-spinner[hidden],.form3d-fallback[hidden],.form3d-ctrls[hidden]{display:none}
+.form3d-ring{
+  width:28px;height:28px;border-radius:50%;
+  border:3px solid rgba(108,184,255,.22);border-top-color:var(--blue);
+  animation:f3dSpin .8s linear infinite;
+}
+@keyframes f3dSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.form3d-ring{animation:none}}
+.form3d-fallback{
+  padding:14px 12px;border-radius:12px;
+  background:var(--surface2);border:1px solid var(--line-strong);
+  color:var(--text-soft);font-size:13.5px;line-height:1.45;text-align:center;
+}
+.form3d-ctrls{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px;
+}
+.form3d-ctrls .btn{width:100%;padding:0 8px;font-size:13.5px;min-height:44px}
+.form3d-ctrls .btn.on{border-color:rgba(108,184,255,.5);color:var(--blue);background:var(--blue-soft)}
+.form3d-cues{margin-top:12px;display:flex;flex-direction:column;gap:6px}
+.form3d-cues-ttl{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+.form3d-credit{margin:10px 0 0;font-size:11px;color:var(--muted);line-height:1.4}
 
 .empty{color:var(--muted);text-align:center;padding:28px 12px;font-size:14.5px;line-height:1.5}
 .foot-note{font-size:12px;color:var(--muted);line-height:1.45;margin-top:10px}

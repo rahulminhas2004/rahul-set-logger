@@ -15,7 +15,7 @@ before(async () => {
     if (hold) return;
     if (req.url === "/api/log") return answerLog(req, res);
     const name = req.url === "/" ? "index.html" : req.url.slice(1);
-    if (!/^(index\.html|app\.js|sw\.js|manifest\.json|icon\.svg|icon-(180|192|512)\.png)$/.test(name)) {
+    if (!/^(index\.html|app\.js|form3d\.js|sw\.js|manifest\.json|icon\.svg|icon-(180|192|512)\.png)$/.test(name)) {
       return res.writeHead(404).end();
     }
     const ext = name.split(".").pop();
@@ -2042,9 +2042,12 @@ check("ticking a later set never shifts earlier rows or lets a quick second tap 
   assert.ok(Math.abs(afterY[1] - beforeY[1]) < 1, `Set 2 shifted by ${afterY[1] - beforeY[1]}px`);
 
   // Stepper bar stays anchored below all 3 set rows (never jumps between set 1 and set 2)
-  const set2After = await hack.locator(".set").nth(2).boundingBox();
-  const stepBox = await hack.locator(".step-bar").boundingBox();
-  assert.ok(stepBox.y >= set2After.y + set2After.height - 1, "stepper bar must stay anchored below all set rows");
+  const belowAll = await hack.evaluate(el => {
+    const set2 = el.querySelectorAll(".set")[2].getBoundingClientRect();
+    const step = el.querySelector(".step-bar").getBoundingClientRect();
+    return step.top >= set2.bottom - 1;
+  });
+  assert.ok(belowAll, "stepper bar must stay anchored below all set rows");
 
   // Rapid second tap (~100 ms later) at the same coordinates cannot write anything into set 1
   await p.waitForTimeout(100);
@@ -2275,3 +2278,222 @@ test("iPhone Safari polish: 16px selects/textareas, >=44px secondary tap targets
   }
   assert.deepEqual(errors, []);
 });
+
+test("v11 3D form mapping covers all 78 Plan 4 exercises and swaps with zero eager 3D network loads", async t => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  const requests = [];
+  const errors = [];
+  p.on("request", req => requests.push(req.url()));
+  p.on("pageerror", e => errors.push(e.message));
+  p.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+
+  await p.goto(url);
+
+  // Lazy load guarantee: zero requests to form3d.js or jsDelivr before tapping Form
+  assert.equal(requests.some(u => u.includes("form3d.js") || u.includes("jsdelivr.net")), false,
+    "3D player and Three.js must not load on initial page open");
+
+  // Every Plan 4 exercise + swap must map cleanly to a valid clipId with MIT shares in form3d.js
+  const form3dSrc = fs.readFileSync(__dirname + "/form3d.js", "utf8");
+  const swSrc = fs.readFileSync(__dirname + "/sw.js", "utf8");
+  assert.match(swSrc, /CACHE\s*=\s*PREFIX\s*\+\s*"v11"/);
+  assert.match(swSrc, /"\.\/form3d\.js"/);
+  assert.match(swSrc, /talktofit-3d-exercises@v2\.0\.0\/data\//);
+  assert.match(swSrc, /three@0\.188\.0\//);
+  assert.match(form3dSrc, /Mustafa Cihat Aykaş/);
+  assert.match(form3dSrc, /devteamdrew/);
+
+  const summary = await p.evaluate(() => {
+    const names = new Set();
+    for (const s of DATA.S) {
+      if (!s.exercises.some(e => e.sets > 0)) continue;
+      for (const e of s.exercises) {
+        if (e.sets <= 0) continue;
+        names.add(e.name);
+        for (const sw of (e.swaps || [])) names.add(sw);
+      }
+    }
+    const map = window.FORM_CLIPS || {};
+    const missing = [...names].filter(n => !map[n] || !map[n].id);
+    const extra = Object.keys(map).filter(n => !names.has(n));
+    const similar = Object.entries(map).filter(([, v]) => v.similar).map(([k]) => k);
+    const clipIds = [...new Set(Object.values(map).map(v => v.id))];
+    return { total: names.size, mapCount: Object.keys(map).length, missing, extra, similarCount: similar.length, clipIds };
+  });
+
+  assert.equal(summary.total, 78);
+  assert.equal(summary.mapCount, 78);
+  assert.deepEqual(summary.missing, []);
+  assert.deepEqual(summary.extra, []);
+  assert.equal(summary.similarCount, 14);
+  for (const clipId of summary.clipIds) {
+    assert.ok(form3dSrc.includes(`'${clipId}':`), `CLIP_SHARES missing ${clipId} in form3d.js`);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("v11 Form button renders >=44px on planned + swapped exercises, omitted on custom, and modal controls/cleanup work", async t => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: "block" });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  p.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+
+  // Serve deterministic mock form3d.js so player lifecycle, controls, and disposal are verified offline
+  await p.route("**/form3d.js", route => route.fulfill({
+    status: 200,
+    contentType: "text/javascript; charset=utf-8",
+    body: `
+      window.__f3dLog = [];
+      export function createFormPlayer(canvas, opts) {
+        window.__f3dLog.push({ op: "create", hasCanvas: canvas instanceof HTMLCanvasElement, opts });
+        const inst = {
+          running: true,
+          speed: 1,
+          get playing() { return this.running; },
+          async load(clipId) {
+            window.__f3dLog.push({ op: "load", clipId });
+            return true;
+          },
+          play() { this.running = true; window.__f3dLog.push({ op: "play" }); },
+          pause() { this.running = false; window.__f3dLog.push({ op: "pause" }); },
+          resetView() { window.__f3dLog.push({ op: "reset" }); },
+          dispose() { this.running = false; window.__f3dLog.push({ op: "dispose" }); }
+        };
+        window.__f3dInst = inst;
+        return inst;
+      }
+    `
+  }));
+
+  await p.goto(url);
+  await pick(p, 1, "push1");
+
+  // Planned exercise has >=44px Form button
+  const incCard = exercise(p, "Incline dumbbell press");
+  const formBtn = incCard.locator('[data-act="openform"]');
+  assert.equal(await formBtn.count(), 1);
+  const btnBox = await formBtn.boundingBox();
+  assert.ok(btnBox.height >= 44 && btnBox.width >= 44, `Form button ${btnBox.width}x${btnBox.height} < 44px`);
+
+  // Open Form modal on primary exercise (exact mapping -> no Similar badge, text form cues visible)
+  await formBtn.click();
+  await p.waitForSelector("#form3dCanvas");
+  await p.waitForFunction(() => !document.getElementById("f3dPlay")?.disabled);
+
+  assert.equal(await p.locator(".similar-pill").count(), 0);
+  assert.match(await p.innerText("#modalTitle"), /Incline dumbbell press/);
+  assert.match(await p.innerText(".form3d-cues"), /20–30° incline/);
+  assert.equal(await p.locator("#form3dSpinner").isHidden(), true);
+
+  // Test Play/Pause, 0.5x/1x speed toggle, and Reset view controls (>=44px)
+  const ctrlHeights = await p.evaluate(() =>
+    [...document.querySelectorAll("#form3dCtrls button")].map(b => b.getBoundingClientRect().height)
+  );
+  assert.ok(ctrlHeights.every(h => h >= 44), `Form modal control < 44px: ${ctrlHeights}`);
+
+  assert.equal(await p.innerText("#f3dPlay"), "Pause");
+  await p.click("#f3dPlay");
+  assert.equal(await p.innerText("#f3dPlay"), "Play");
+  await p.click("#f3dPlay");
+  assert.equal(await p.innerText("#f3dPlay"), "Pause");
+
+  assert.equal(await p.innerText("#f3dSpeed"), "1x");
+  await p.click("#f3dSpeed");
+  assert.equal(await p.innerText("#f3dSpeed"), "0.5x");
+  assert.equal(await p.evaluate(() => window.__f3dInst.speed), 0.5);
+  await p.click("#f3dSpeed");
+  assert.equal(await p.innerText("#f3dSpeed"), "1x");
+
+  await p.click("#f3dReset");
+
+  // Close modal -> disposes WebGL player cleanly
+  await p.click('[data-act="closemodal"]');
+  assert.equal(await p.locator("#modalBackdrop").isHidden(), true);
+
+  // Swap Incline dumbbell press -> Incline machine chest press (has no def.form, still gets its own Form button + clipId)
+  await incCard.locator('[data-act="openswap"]').click();
+  await incCard.locator('[data-act="doswap"][data-val="Incline machine chest press"]').click();
+  const swappedCard = exercise(p, "Incline machine chest press");
+  assert.equal(await swappedCard.locator('[data-act="openform"]').count(), 1);
+  await swappedCard.locator('[data-act="openform"]').click();
+  await p.waitForFunction(() => !document.getElementById("f3dPlay")?.disabled);
+  assert.equal(await p.locator(".form3d-cues").count(), 0);
+  await p.click('[data-act="closemodal"]');
+
+  // Open a substitute/similar exercise ("Seated shoulder press") -> shows "Similar movement" badge
+  await exercise(p, "Seated shoulder press").locator('[data-act="openform"]').click();
+  await p.waitForFunction(() => !document.getElementById("f3dPlay")?.disabled);
+  assert.equal(await p.innerText(".similar-pill"), "Similar movement");
+  await p.click('[data-act="closemodal"]');
+
+  // Custom unmapped exercise omits Form button
+  await p.fill("#newEx", "My custom banded stretch");
+  await p.click("#addExBtn");
+  const customCard = exercise(p, "My custom banded stretch");
+  assert.equal(await customCard.locator('[data-act="openform"]').count(), 0);
+
+  const ops = await p.evaluate(() => window.__f3dLog);
+  assert.deepEqual(ops.filter(x => x.op === "load").map(x => x.clipId), [
+    "dumbbell-incline-bench-press",
+    "incline-machine-chest-press",
+    "selectorized-overhead-press-machine"
+  ]);
+  assert.equal(ops.filter(x => x.op === "dispose").length, 3);
+  assert.ok(ops.some(x => x.op === "pause") && ops.some(x => x.op === "play") && ops.some(x => x.op === "reset"));
+  assert.deepEqual(errors, []);
+});
+
+test("v11 Form modal offline fallback and zero horizontal overflow at 375/390/430px", async t => {
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true, serviceWorkers: "block" });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  p.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+
+  await p.route("**/form3d.js", route => route.fulfill({
+    status: 200,
+    contentType: "text/javascript; charset=utf-8",
+    body: `
+      export function createFormPlayer() {
+        return {
+          load() { return Promise.reject(new Error("offline")); },
+          dispose() {}
+        };
+      }
+    `
+  }));
+
+  await p.goto(url);
+  await pick(p, 1, "push1");
+
+  // Open Form -> offline rejection shows clean fallback + keeps text cues with zero console/page errors
+  await exercise(p, "Incline dumbbell press").locator('[data-act="openform"]').click();
+  await p.waitForSelector("#form3dFallback:not([hidden])");
+  assert.match(await p.innerText("#form3dFallback"), /3D form animation unavailable offline/i);
+  assert.equal(await p.locator("#form3dStage").isHidden(), true);
+  assert.match(await p.innerText(".form3d-cues"), /20–30° incline/);
+
+  // Zero horizontal overflow at 375, 390, 430px with modal open and on Workout cards
+  for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 430, height: 932 }]) {
+    await p.setViewportSize(vp);
+    const modalOverflow = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    assert.equal(modalOverflow, false, `Form modal overflow at ${vp.width}px`);
+  }
+  await p.click('[data-act="closemodal"]');
+  for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 430, height: 932 }]) {
+    await p.setViewportSize(vp);
+    const cardCheck = await p.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+      minBtnH: Math.min(...[...document.querySelectorAll(".form-btn")].map(b => b.getBoundingClientRect().height))
+    }));
+    assert.equal(cardCheck.overflow, false, `Workout overflow with Form buttons at ${vp.width}px`);
+    assert.ok(cardCheck.minBtnH >= 44, `Form button height ${cardCheck.minBtnH} < 44 at ${vp.width}px`);
+  }
+  assert.deepEqual(errors, []);
+});
+
