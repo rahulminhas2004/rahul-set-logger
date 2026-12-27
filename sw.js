@@ -2,10 +2,16 @@
 // it up. Each open then checks for a newer copy in the background and tells the
 // page when one is ready. Bump the version when the list of assets changes.
 const PREFIX = "rahul-set-logger-";
-const CACHE = PREFIX + "v10";
+const CACHE = PREFIX + "v11";
+const MEDIA_CACHE = PREFIX + "3d-v2.0.0";
+const MEDIA_PREFIXES = [
+  "https://cdn.jsdelivr.net/gh/cihataykas/talktofit-3d-exercises@v2.0.0/data/",
+  "https://cdn.jsdelivr.net/npm/three@0.188.0/"
+];
 const ASSETS = [
   "./index.html",
   "./app.js",
+  "./form3d.js",
   "./manifest.json",
   "./icon.svg",
   "./icon-180.png",
@@ -33,7 +39,7 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
-    const old = (await caches.keys()).filter(name => name.startsWith(PREFIX) && name !== CACHE);
+    const old = (await caches.keys()).filter(name => name.startsWith(PREFIX) && name !== CACHE && name !== MEDIA_CACHE);
     await Promise.all(old.map(name => caches.delete(name)));
     await self.clients.claim();
     // Up to v4 the page came from the network, so it is already current.
@@ -75,6 +81,17 @@ function checkForUpdate() {
 
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
+  if (MEDIA_PREFIXES.some(prefix => event.request.url.startsWith(prefix))) {
+    event.respondWith((async () => {
+      const cache = await caches.open(MEDIA_CACHE);
+      const saved = await cache.match(event.request);
+      if (saved) return saved;
+      const response = await fetch(event.request);
+      if (response && response.ok) cache.put(event.request, response.clone()).catch(() => {});
+      return response;
+    })());
+    return;
+  }
   const url = new URL(event.request.url);
   url.search = "";
   url.hash = "";

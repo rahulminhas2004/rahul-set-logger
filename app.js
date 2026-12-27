@@ -25,6 +25,92 @@ var SWAP_LOADS = {
   "Dead hang":"bw",
   "Close-grip push-up":"bw"
 };
+// Exact 78-exercise mapping (Plan 4 exercises + swaps) to TalktoFit v2.0.0 clip IDs.
+var FORM_CLIPS = {
+  "Incline dumbbell press (20\u201330\u00b0)":{ id:"dumbbell-incline-bench-press" },
+  "Incline machine chest press":{ id:"incline-machine-chest-press" },
+  "Incline Smith press":{ id:"smith-machine-incline-bench-press" },
+  "Bodyweight dip (controlled)":{ id:"parallel-bar-dips" },
+  "Assisted dip machine":{ id:"machine-dips", similar:true },
+  "Machine chest press":{ id:"machine-chest-press" },
+  "Seated shoulder press":{ id:"selectorized-overhead-press-machine", similar:true },
+  "Seated dumbbell shoulder press":{ id:"dumbbell-seated-overhead-press" },
+  "Machine shoulder press":{ id:"selectorized-overhead-press-machine" },
+  "Dumbbell lateral raise":{ id:"dumbbell-lateral-raise" },
+  "Cable lateral raise (per side)":{ id:"cable-low-single-arm-lateral-raise" },
+  "Machine lateral raise":{ id:"machine-lateral-raise" },
+  "Overhead rope extension":{ id:"cable-rope-overhead-tricep-extension" },
+  "Rope triceps pressdown":{ id:"cable-rope-pushdown" },
+  "EZ-bar overhead extension":{ id:"cable-overhead-straight-bar-extensions", similar:true },
+  "Machine preacher curl":{ id:"machine-preacher-curl" },
+  "EZ-bar preacher curl":{ id:"ez-bar-preacher-curl" },
+  "Cable curl":{ id:"cable-bar-curl" },
+  "Bodyweight pull-up":{ id:"pull-ups" },
+  "Lat pulldown (overhand)":{ id:"lat-pulldown" },
+  "Assisted pull-up machine":{ id:"machine-assisted-pull-up" },
+  "Close neutral chest-supported row":{ id:"machine-neutral-row", similar:true },
+  "Seated cable row (close neutral)":{ id:"machine-seated-cable-row", similar:true },
+  "T-bar chest-supported row":{ id:"chest-supported-t-bar-row" },
+  "Reverse pec deck":{ id:"reverse-pec-deck" },
+  "Cable rear-delt fly":{ id:"cable-crossover-rear-delt-fly" },
+  "Face pull":{ id:"cable-rope-face-pulls" },
+  "Reverse crunch":{ id:"reverse-crunch" },
+  "Hanging knee raise":{ id:"hanging-knee-raises" },
+  "Captain's chair leg raise":{ id:"captains-chair-knee-raise", similar:true },
+  "Incline dumbbell curl":{ id:"dumbbell-incline-curl" },
+  "Bayesian cable curl":{ id:"bayesian-curl" },
+  "Seated alternating DB curl":{ id:"seated-dumbbell-curl", similar:true },
+  "Single-arm cable pushdown":{ id:"cable-single-arm-rope-pushdown", similar:true },
+  "Straight-bar pressdown":{ id:"cable-bar-pushdown" },
+  "Hack squat":{ id:"machine-hack-squat" },
+  "Pendulum squat":{ id:"pendulum-squat-v-squat" },
+  "45-degree leg press":{ id:"machine-leg-press" },
+  "Supported reverse lunge (per leg) or light two-leg press":{ id:"bodyweight-reverse-lunge", similar:true },
+  "Bulgarian split squat":{ id:"bulgarian-split-squat" },
+  "Light two-leg press":{ id:"machine-leg-press" },
+  "Seated two-leg curl":{ id:"seated-leg-curl" },
+  "Lying leg curl":{ id:"lying-leg-curl" },
+  "Single-leg seated curl":{ id:"seated-leg-curl", similar:true },
+  "Two-leg extension":{ id:"machine-leg-extension" },
+  "Single-leg extension":{ id:"machine-leg-extension", similar:true },
+  "Sissy squat (supported)":{ id:"sissy-squat" },
+  "Seated calf raise":{ id:"machine-seated-calf-raise" },
+  "Standing calf raise":{ id:"standing-calf-raise-machine" },
+  "Leg-press calf raise":{ id:"calf-press" },
+  "Dumbbell hammer curl":{ id:"dumbbell-hammer-curl" },
+  "Rope hammer curl":{ id:"cable-rope-hammer-curl" },
+  "Cross-body hammer curl":{ id:"cross-body-hammer-curl" },
+  "Kneeling cable crunch":{ id:"kneeling-cable-crunch" },
+  "Machine ab crunch":{ id:"machine-crunch" },
+  "Bodyweight chin-up":{ id:"chin-ups" },
+  "Neutral-grip pulldown":{ id:"neutral-grip-lat-pulldown" },
+  "Underhand lat pulldown":{ id:"narrow-pulldown", similar:true },
+  "Wider chest-supported row":{ id:"chest-supported-dumbbell-row", similar:true },
+  "Wide-grip cable row":{ id:"wide-grip-seated-cable-row" },
+  "Seal dumbbell row":{ id:"seal-row" },
+  "Barbell Romanian deadlift":{ id:"barbell-romanian-deadlift" },
+  "Dumbbell Romanian deadlift":{ id:"dumbbell-stiff-leg-deadlift", similar:true },
+  "45-degree back extension":{ id:"machine-45-degree-back-extension" },
+  "Horizontal leg press":{ id:"machine-horizontal-leg-press" },
+  "Machine hip thrust":{ id:"machine-hip-thrust" },
+  "Barbell hip thrust":{ id:"barbell-hip-thrust" },
+  "Cable pull-through":{ id:"cable-pull-through" },
+  "Farmer carry":{ id:"dumbbell-farmer-carry" },
+  "Trap-bar carry":{ id:"trap-bar-carry" },
+  "Dead hang":{ id:"dead-hang" },
+  "Flat dumbbell press":{ id:"dumbbell-bench-press" },
+  "Smith machine bench press":{ id:"smith-machine-bench-press" },
+  "Bodyweight dip":{ id:"parallel-bar-dips" },
+  "Decline machine press":{ id:"decline-machine-chest-press" },
+  "Pec deck":{ id:"machine-pec-fly" },
+  "Cable chest fly":{ id:"cable-pec-fly" },
+  "Incline DB fly":{ id:"dumbbell-incline-chest-fly" }
+};
+function formClipFor(name){
+  if(!name) return null;
+  return Object.prototype.hasOwnProperty.call(FORM_CLIPS, name) ? FORM_CLIPS[name] : null;
+}
+window.FORM_CLIPS = FORM_CLIPS;
 
 function uid(p){ return p + Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
@@ -1375,6 +1461,7 @@ var ui = {
   pendingSync:false,
   restAlertedFor:null,
   modal:null,
+  formModal:null,
   plateTarget:"70",
   plateBar:20,
   platePerSide:false
@@ -1393,6 +1480,10 @@ function sessionChanged(){
   ui.lastToggle=null;
   ui.activeSetByEx={};
   ui.repeatLastByEx={};
+  if(ui.modal === "form"){
+    ui.modal = null;
+    ui.formModal = null;
+  }
 }
 
 // The list always reaches a few weeks past the latest one in the log.
@@ -1470,6 +1561,103 @@ function updateStats(){
   if(e) e.textContent = elapsedText(b,t);
 }
 
+// ---------- lazy 3D exercise form viewer ----------
+var formPlayer = null;
+var formMountedKey = null;
+var formLoadToken = 0;
+var formWasPlaying = false;
+var formModPromise = null;
+
+function disposeFormPlayer(){
+  formLoadToken++;
+  formWasPlaying = false;
+  formMountedKey = null;
+  if(formPlayer){
+    try { formPlayer.dispose(); } catch(e){}
+    formPlayer = null;
+  }
+}
+
+function formTextFor(ex, def){
+  if(def && def.form) return def.form;
+  if(ex && ex.name){
+    for(var i=0; i<SESSIONS.length; i++){
+      var list = SESSIONS[i].exercises || [];
+      for(var j=0; j<list.length; j++){
+        if(list[j].name === ex.name && list[j].form) return list[j].form;
+      }
+    }
+  }
+  return "";
+}
+
+function showFormFallback(msg){
+  var stage = document.getElementById("form3dStage");
+  var spin = document.getElementById("form3dSpinner");
+  var fb = document.getElementById("form3dFallback");
+  var ctrls = document.getElementById("form3dCtrls");
+  if(spin) spin.hidden = true;
+  if(stage) stage.hidden = true;
+  if(ctrls) ctrls.hidden = true;
+  if(fb){
+    fb.textContent = msg || "3D form animation unavailable offline";
+    fb.hidden = false;
+  }
+}
+
+function updateFormButtons(){
+  var playBtn = document.getElementById("f3dPlay");
+  var spdBtn = document.getElementById("f3dSpeed");
+  if(playBtn && formPlayer){
+    var playing = !!formPlayer.playing;
+    playBtn.textContent = playing ? "Pause" : "Play";
+    playBtn.setAttribute("aria-pressed", String(!playing));
+    playBtn.classList.toggle("on", !playing);
+  }
+  if(spdBtn && formPlayer){
+    var slow = formPlayer.speed < 0.75;
+    spdBtn.textContent = slow ? "0.5x" : "1x";
+    spdBtn.setAttribute("aria-pressed", String(slow));
+    spdBtn.classList.toggle("on", slow);
+  }
+}
+
+function startFormPlayer(info){
+  var token = ++formLoadToken;
+  var canvas = document.getElementById("form3dCanvas");
+  if(!canvas) return;
+  var loadMod = formModPromise || (formModPromise = import("./form3d.js"));
+  loadMod.then(function(mod){
+    if(token !== formLoadToken || ui.modal !== "form") return;
+    var p = mod.createFormPlayer(canvas, {
+      accent: 0xff5a4e,
+      background: 0x0f1522
+    });
+    formPlayer = p;
+    return p.load(info.clipId).then(function(ok){
+      if(!ok || token !== formLoadToken || ui.modal !== "form"){
+        if(formPlayer !== p){ try { p.dispose(); } catch(e){} }
+        return;
+      }
+      var spin = document.getElementById("form3dSpinner");
+      if(spin) spin.hidden = true;
+      var ctrls = document.getElementById("form3dCtrls");
+      if(ctrls){
+        Array.prototype.forEach.call(ctrls.querySelectorAll("button"), function(b){ b.disabled = false; });
+      }
+      updateFormButtons();
+    });
+  }).catch(function(){
+    formModPromise = null;
+    if(token !== formLoadToken || ui.modal !== "form") return;
+    if(formPlayer){
+      try { formPlayer.dispose(); } catch(e){}
+      formPlayer = null;
+    }
+    showFormFallback("3D form animation unavailable offline");
+  });
+}
+
 var modalOpener = null;
 function renderModal(){
   var wasOpen = !modalBackdrop.hidden;
@@ -1478,8 +1666,13 @@ function renderModal(){
   Array.prototype.forEach.call(document.body.children, function(el){
     if(el !== modalBackdrop && !/^(SCRIPT|IFRAME)$/.test(el.tagName)) el.inert = !!ui.modal;
   });
+  if(ui.modal !== "form" && (formPlayer || formMountedKey)){
+    disposeFormPlayer();
+  }
   if(!ui.modal){
+    ui.formModal = null;
     modalBackdrop.hidden = true;
+    modalSheet.classList.remove("form-sheet");
     modalSheet.innerHTML = "";
     if(wasOpen && modalOpener) modalOpener.focus();
     modalOpener = null;
@@ -1487,6 +1680,21 @@ function renderModal(){
   }
   if(!wasOpen) modalOpener = active;
   modalBackdrop.hidden = false;
+  if(ui.modal === "form" && ui.formModal){
+    var key = ui.formModal.clipId + "|" + ui.formModal.name;
+    if(wasOpen && formMountedKey === key && modalSheet.querySelector("#form3dCanvas")){
+      return;
+    }
+    disposeFormPlayer();
+    modalSheet.classList.add("form-sheet");
+    drawModal();
+    formMountedKey = key;
+    var closeBtn = modalSheet.querySelector('[data-act="closemodal"]');
+    if(closeBtn) closeBtn.focus({ preventScroll:true });
+    startFormPlayer(ui.formModal);
+    return;
+  }
+  modalSheet.classList.remove("form-sheet");
   drawModal();
   var target = keep && active.id && document.getElementById(active.id) || keep && Array.prototype.find.call(modalSheet.querySelectorAll("button"), function(el){
     return el.dataset.act===keep.act && el.dataset.v===keep.v && el.dataset.k===keep.k;
@@ -1494,6 +1702,29 @@ function renderModal(){
   (target || modalSheet.querySelector('[data-act="closemodal"]')).focus({ preventScroll:true });
 }
 function drawModal(){
+  if(ui.modal === "form" && ui.formModal){
+    var info = ui.formModal;
+    var fh = '<div class="sheet-head"><div class="form3d-head-title"><h2 id="modalTitle">'+esc(info.name)+'</h2>';
+    if(info.similar) fh += '<span class="similar-pill">Similar movement</span>';
+    fh += '</div><button type="button" class="btn sm" data-act="closemodal">Done</button></div>';
+    fh += '<div class="form3d-stage" id="form3dStage">'
+      + '<canvas id="form3dCanvas" aria-label="Interactive 3D form animation for '+esc(info.name)+'"></canvas>'
+      + '<span class="form3d-drag-hint">Drag to rotate</span>'
+      + '<div class="form3d-spinner" id="form3dSpinner" role="status"><span class="form3d-ring" aria-hidden="true"></span><span>Loading 3D form…</span></div>'
+      + '</div>';
+    fh += '<div class="form3d-fallback" id="form3dFallback" role="status" hidden>3D form animation unavailable offline</div>';
+    fh += '<div class="form3d-ctrls" id="form3dCtrls">'
+      + '<button type="button" class="btn sm" id="f3dPlay" data-act="f3dplay" aria-pressed="false" disabled>Pause</button>'
+      + '<button type="button" class="btn sm" id="f3dSpeed" data-act="f3dspeed" aria-pressed="false" disabled>1x</button>'
+      + '<button type="button" class="btn sm" id="f3dReset" data-act="f3dreset" disabled>Reset view</button>'
+      + '</div>';
+    if(info.form){
+      fh += '<div class="form3d-cues"><div class="form3d-cues-ttl">Form cues</div><div class="form">'+esc(info.form)+'</div></div>';
+    }
+    fh += '<p class="form3d-credit">3D motion &amp; models: MIT licensed (Mustafa Cihat Aykaş, devteamdrew).</p>';
+    modalSheet.innerHTML = fh;
+    return;
+  }
   if(ui.modal === "plates"){
     var targetVal = parseFloat(String(ui.plateTarget).replace(",",".")) || 0;
     var calc = calcPlatesPerSide(targetVal, ui.plateBar, ui.platePerSide);
@@ -1600,7 +1831,8 @@ function renderWorkout(){
 
     h += '<section class="ex'+(allDone?' ex-complete':'')+'" data-ex="'+esc(ex.id)+'">';
     h += '<div class="ex-head"><div class="ex-title"><h2>'+esc(ex.name)+'</h2><div class="target">'+esc(target)+'</div></div>';
-    h += '<div class="ex-head-right"><span class="ex-badge '+badgeCls+'">'+(allDone?'✓ ':'')+doneCount+' / '+workingSets.length+'</span></div></div>';
+    var clip = formClipFor(ex.name);
+    h += '<div class="ex-head-right">'+(clip?'<button type="button" class="chip accent form-btn" data-act="openform" aria-label="View 3D form for '+esc(ex.name)+'">Form</button>':'')+'<span class="ex-badge '+badgeCls+'">'+(allDone?'✓ ':'')+doneCount+' / '+workingSets.length+'</span></div></div>';
 
     var lh = lastFromHistoryLoose(ex.name, b);
     var repeatLast = !!(ui.repeatLastByEx && ui.repeatLastByEx[ex.id]);
@@ -2586,6 +2818,25 @@ app.addEventListener("click", function(ev){
     return;
   }
 
+  if(act === "openform"){
+    if(!exEl) return;
+    var bF = book(false);
+    var exF = bF.exercises.find(function(e){ return e.id === exEl.dataset.ex; });
+    if(!exF) return;
+    var clipF = formClipFor(exF.name);
+    if(!clipF) return;
+    var defF = defOf(exF);
+    ui.formModal = {
+      name: exF.name,
+      clipId: clipF.id,
+      similar: !!clipF.similar,
+      form: formTextFor(exF, defF)
+    };
+    ui.modal = "form";
+    renderModal();
+    return;
+  }
+
   if(act === "addwu"){
     var bWu = book(true);
     var exWu = bWu.exercises.find(function(e){ return e.id === exEl.dataset.ex; });
@@ -3000,6 +3251,24 @@ modalBackdrop.addEventListener("click", function(ev){
   if(!btn) return;
   var act = btn.dataset.act;
   if(act === "closemodal"){ ui.modal = null; renderModal(); return; }
+  if(act === "f3dplay"){
+    if(!formPlayer) return;
+    if(formPlayer.playing) formPlayer.pause();
+    else formPlayer.play();
+    updateFormButtons();
+    return;
+  }
+  if(act === "f3dspeed"){
+    if(!formPlayer) return;
+    formPlayer.speed = formPlayer.speed < 0.75 ? 1 : 0.5;
+    updateFormButtons();
+    return;
+  }
+  if(act === "f3dreset"){
+    if(!formPlayer) return;
+    formPlayer.resetView();
+    return;
+  }
   if(act === "pmode"){ ui.platePerSide = btn.dataset.v === "side"; renderModal(); return; }
   if(act === "pbar"){ ui.plateBar = Number(btn.dataset.v); renderModal(); return; }
   if(act === "pref"){
@@ -3124,7 +3393,25 @@ function onWake(){ if(!rollover()) updateStats(); syncWakeLock(); }
 setInterval(onWake, 1000);
 // Only a return to the app may change the session, never the clock alone.
 function onReturn(){ if(!ui.modal && advanceToNext()) render(false); onWake(); }
-document.addEventListener("visibilitychange", function(){ if(document.visibilityState==="visible"){ onReturn(); scheduleSync(); } else { syncWakeLock(); sendLog(); } });
+document.addEventListener("visibilitychange", function(){
+  if(document.visibilityState==="visible"){
+    if(formPlayer && formWasPlaying && ui.modal === "form"){
+      formPlayer.play();
+      formWasPlaying = false;
+      updateFormButtons();
+    }
+    onReturn();
+    scheduleSync();
+  } else {
+    if(formPlayer && ui.modal === "form"){
+      formWasPlaying = !!formPlayer.playing;
+      formPlayer.pause();
+      updateFormButtons();
+    }
+    syncWakeLock();
+    sendLog();
+  }
+});
 window.addEventListener("online", function(){ sendLog(); });
 window.addEventListener("pageshow", onReturn);
 
