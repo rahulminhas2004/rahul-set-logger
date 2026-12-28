@@ -2,7 +2,7 @@
 // it up. Each open then checks for a newer copy in the background and tells the
 // page when one is ready. Bump the version when the list of assets changes.
 const PREFIX = "rahul-set-logger-";
-const CACHE = PREFIX + "v11";
+const CACHE = PREFIX + "v12";
 const MEDIA_CACHE = PREFIX + "3d-v2.0.0";
 const MEDIA_PREFIXES = [
   "https://cdn.jsdelivr.net/gh/cihataykas/talktofit-3d-exercises@v2.0.0/data/",
