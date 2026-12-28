@@ -240,7 +240,7 @@ function parseBackup(raw){
   function meals(m){
     check(object(m));
     Object.keys(m).forEach(function(k){
-      check(object(m[k]) && typeof m[k].eaten==="boolean" && typeof m[k].note==="string" && (m[k].swapped==null || typeof m[k].swapped==="boolean"));
+      check(object(m[k]) && typeof m[k].eaten==="boolean" && typeof m[k].note==="string" && (m[k].swapped==null || typeof m[k].swapped==="boolean") && (m[k].option==null || typeof m[k].option==="string"));
     });
   }
   check(object(data) && data.v===1 && validKey(data.week+":"+data.sessionId));
@@ -621,26 +621,65 @@ function mealsForDate(dk, create){
   }
   return state.mealsByDate[dk];
 }
-function mealEntry(eaten, note, swapped){
+function mealById(id){
+  for(var i=0; i<MEALS.length; i++) if(MEALS[i].id === id) return MEALS[i];
+  return null;
+}
+function defaultMealOptionId(x){
+  return (x && x.options && x.options.length) ? x.options[0].id : "";
+}
+function mealEntry(eaten, note, option, mealDef){
   var out = { eaten:!!eaten, note:String(note||"") };
-  if(swapped) out.swapped = true;
+  var def = typeof mealDef === "string" ? mealById(mealDef) : mealDef;
+  var defOpt = defaultMealOptionId(def);
+  var opt = "";
+  if(typeof option === "string") opt = option;
+  else if(option === true) opt = (def && def.legacySwapOption) || "chicken";
+  if(opt && (!defOpt || opt !== defOpt)){
+    out.option = opt;
+    if(def && def.legacySwapOption && opt === def.legacySwapOption) out.swapped = true;
+  }
   return out;
 }
 function mealOf(m,id){
   var st = m && m[id];
-  return st ? { eaten:!!st.eaten, note:String(st.note||""), swapped:!!st.swapped } : { eaten:false, note:"", swapped:false };
+  var def = mealById(id);
+  if(!st) return { eaten:false, note:"", swapped:false, option:"" };
+  var opt = typeof st.option === "string" && st.option
+    ? st.option
+    : (st.swapped ? ((def && def.legacySwapOption) || "chicken") : "");
+  var legacy = !!(def && def.legacySwapOption && opt === def.legacySwapOption);
+  return { eaten:!!st.eaten, note:String(st.note||""), swapped:legacy || (!def && !!st.swapped), option:opt };
+}
+function mealOptionOf(x, st){
+  if(!x || !x.options || !x.options.length) return null;
+  var id = st && (st.option || (st.swapped ? (x.legacySwapOption || x.options[x.options.length - 1].id) : ""));
+  if(id){
+    for(var i=0; i<x.options.length; i++) if(x.options[i].id === id) return x.options[i];
+  }
+  return x.options[0];
 }
 function mealMacrosOf(x, st){
+  var opt = mealOptionOf(x, st);
+  if(opt) return { kcal:opt.kcal||0, p:opt.p||0, c:opt.c||0, f:opt.f||0 };
   if(st && st.swapped && x.swapMacros) return x.swapMacros;
   return { kcal:x.kcal||0, p:x.p||0, c:x.c||0, f:x.f||0 };
+}
+function mealOptionTag(x, st){
+  var opt = mealOptionOf(x, st);
+  if(opt && x.options && opt.id !== x.options[0].id){
+    return " (" + (opt.logLabel || opt.label.toLowerCase()) + ")";
+  }
+  if(!opt && st && st.swapped && x.swapLabel) return " ("+x.swapLabel+")";
+  return "";
 }
 function mergedMealsForHistory(h){
   var live = state.mealsByDate[h.dateKey];
   if(!live) return h.meals || {};
   var out = {};
   MEALS.forEach(function(m){
-    var st = live[m.id] || (h.meals && h.meals[m.id]) || { eaten:false, note:"" };
-    out[m.id] = mealEntry(st.eaten, st.note, st.swapped);
+    var st = live[m.id] ? mealOf(live, m.id) : mealOf(h.meals, m.id);
+    out[m.id] = mealEntry(st.eaten, st.note, st.option, m);
   });
   return out;
 }
@@ -652,7 +691,7 @@ function syncMealsToHistory(dk){
     var copy = {};
     MEALS.forEach(function(m){
       var st = mealOf(live, m.id);
-      copy[m.id] = mealEntry(st.eaten, st.note, st.swapped);
+      copy[m.id] = mealEntry(st.eaten, st.note, st.option, m);
     });
     h.meals = copy;
   });
@@ -1238,7 +1277,7 @@ function logText(b, meals, opts){
     var st = mealOf(meals,m.id);
     var note = String(st.note||"").trim();
     if(!st.eaten && note==="") return;
-    var swapTag = st.swapped && m.swapLabel ? " ("+m.swapLabel+")" : "";
+    var swapTag = mealOptionTag(m, st);
     lines.push("- "+m.name+swapTag+": "+(st.eaten?"eaten":"not ticked")+(note!==""?" — "+note:""));
   });
   return lines.join("\n");
@@ -1269,7 +1308,7 @@ function mealsDayText(dk, meals){
     var st = mealOf(meals,m.id);
     var note = String(st.note||"").trim();
     if(!st.eaten && note==="") return;
-    var swapTag = st.swapped && m.swapLabel ? " ("+m.swapLabel+")" : "";
+    var swapTag = mealOptionTag(m, st);
     lines.push("- "+m.name+swapTag+": "+(st.eaten?"eaten":"not ticked")+(note!==""?" — "+note:""));
   });
   return lines.join("\n");
@@ -2034,7 +2073,15 @@ function renderMeals(){
   h += '<div class="macro-box carb"><div class="mv">'+eatenM.c+' g</div><div class="mt">/ '+totalM.c+' g</div><div class="ml">Carbs</div></div>';
   h += '<div class="macro-box fat"><div class="mv">'+eatenM.f+' g</div><div class="mt">/ '+totalM.f+' g</div><div class="ml">Fats</div></div>';
   h += '</div>';
-  h += '<p class="foot-note" style="margin-top:8px">Daily plan: ~'+volumeText(totalM.kcal)+' kcal · '+totalM.p+' g P · '+totalM.c+' g C · '+totalM.f+' g F (4 meals, no beef). Chicken &amp; rice cooked weight, oats dry, egg whites liquid, oil counted once. High-volume tip: hit 140+ g protein daily and add 250–400 kcal on training days if strength stalls or elbows ache.</p>';
+  var lunchOpt = mealOptionOf(mealById("lunch"), mealOf(m, "lunch"));
+  var dinnerOpt = mealOptionOf(mealById("dinner"), mealOf(m, "dinner"));
+  var hasChicken = (lunchOpt && lunchOpt.id === "chicken") || (dinnerOpt && dinnerOpt.id === "chicken");
+  var hasWholeEggs = (lunchOpt && lunchOpt.id === "whole_eggs") || (dinnerOpt && dinnerOpt.id === "whole_eggs");
+  var prepBits = [hasChicken ? "Chicken & rice cooked weight" : "Rice cooked weight", "oats dry"];
+  if(dinnerOpt && dinnerOpt.id === "eggs_whites") prepBits.push("egg whites liquid");
+  if(hasWholeEggs) prepBits.push("whole-egg swaps use non-stick spray (no oil)");
+  prepBits.push("oil counted once");
+  h += '<p class="foot-note" style="margin-top:8px">Daily plan: ~'+volumeText(totalM.kcal)+' kcal · '+totalM.p+' g P · '+totalM.c+' g C · '+totalM.f+' g F (4 meals, no beef). '+esc(prepBits.join(", "))+'. High-volume tip: hit 140+ g protein daily and add 250–400 kcal on training days if strength stalls or elbows ache.</p>';
   var undo = ui.mealsUndo && ui.mealsUndo.day === dk;
   if(done < MEALS.length) h += '<button class="btn primary block" id="mealAll">'+(done ? 'Log the other '+(MEALS.length-done === 1 ? 'meal' : (MEALS.length-done)+' meals') : 'Log all '+MEALS.length+' meals')+'</button>';
   else if(undo) h += '<button class="btn block" id="mealAllUndo">All meals logged · Undo</button>';
@@ -2042,9 +2089,10 @@ function renderMeals(){
 
   MEALS.forEach(function(x){
     var st = mealOf(m, x.id);
+    var opt = mealOptionOf(x, st);
     var mm = mealMacrosOf(x, st);
-    var isSwapped = !!(st.swapped && x.swapMacros);
-    var itemsText = isSwapped && x.swapItems ? x.swapItems : x.items;
+    var hasOpts = !!(x.options && x.options.length > 1);
+    var itemsText = opt ? opt.items : x.items;
     var macroHtml = x.kcal != null
       ? '<div class="meal-macros" aria-label="'+esc(x.name)+' macros">'
         +'<span class="mtag cal">'+mm.kcal+' kcal</span>'
@@ -2054,18 +2102,19 @@ function renderMeals(){
         +'</div>'
       : '';
     var swapHtml = '';
-    if(x.swapMacros){
-      swapHtml = '<div class="meal-swap-row"><button type="button" class="chip'+(isSwapped?' accent':'')+'" data-act="mealswap" aria-pressed="'+isSwapped+'">'
-        +(isSwapped
-          ? '✓ Chicken &amp; rice active · Switch to eggs ('+x.kcal+' kcal)'
-          : '⇄ Swap to chicken &amp; rice ('+x.swapMacros.kcal+' kcal · '+x.swapMacros.p+' g P)')
-        +'</button></div>';
+    if(hasOpts){
+      swapHtml = '<div class="meal-swap-row" role="group" aria-label="'+esc(x.name)+' options" style="--meal-opts:'+x.options.length+'">'
+        + x.options.map(function(o){
+            var active = opt && o.id === opt.id;
+            return '<button type="button" class="chip'+(active?' accent':'')+'" data-act="mealswap" data-opt="'+esc(o.id)+'" aria-pressed="'+active+'">'+esc(o.label)+'</button>';
+          }).join("")
+        + '</div>';
     } else if(x.swap){
       swapHtml = '<div class="swap">'+esc(x.swap)+'</div>';
     }
-    h += '<div class="meal'+(st.eaten?' done':'')+'" data-meal="'+x.id+'"><div><h2>'+esc(x.name)+'</h2>'+macroHtml+'<div class="items">'+esc(itemsText)+'</div>'+(x.swapMacros?'':swapHtml)+'</div>';
+    h += '<div class="meal'+(st.eaten?' done':'')+'" data-meal="'+x.id+'"><div><h2>'+esc(x.name)+'</h2>'+macroHtml+'<div class="items">'+esc(itemsText)+'</div>'+(hasOpts?'':swapHtml)+'</div>';
     h += '<button class="mchk" data-act="meal" aria-pressed="'+st.eaten+'" aria-label="Mark '+esc(x.name)+' eaten">✓</button>';
-    if(x.swapMacros) h += swapHtml;
+    if(hasOpts) h += swapHtml;
     h += '<textarea data-act="mealnote" placeholder="Optional note (what you actually ate)" aria-label="'+esc(x.name)+' note">'+esc(st.note)+'</textarea></div>';
   });
   h += '<p class="foot-note">Meals and bodyweight save per calendar day and stay synced with History. Use Prev/Next above to view rest days or past logs.</p>';
@@ -2409,7 +2458,7 @@ function saveToHistory(){
     };
   });
   var mealsCopy = {};
-  MEALS.forEach(function(x){ var s = mealOf(mm, x.id); mealsCopy[x.id] = mealEntry(s.eaten, s.note, s.swapped); });
+  MEALS.forEach(function(x){ var s = mealOf(mm, x.id); mealsCopy[x.id] = mealEntry(s.eaten, s.note, s.option, x); });
   finishBook(bk);
   var es = elapsedSec(bk, t);
   var entry = {
@@ -2733,7 +2782,7 @@ app.addEventListener("input", function(ev){
     var m = mealsForDate(dk, true);
     var id = el.closest("[data-meal]").dataset.meal;
     var st = mealOf(m, id);
-    m[id] = mealEntry(st.eaten, el.value, st.swapped);
+    m[id] = mealEntry(st.eaten, el.value, st.option, id);
     syncMealsToHistory(dk);
     save();
     return;
@@ -3065,7 +3114,7 @@ app.addEventListener("click", function(ev){
     if(btn.id === "mealAllUndo" && (!ui.mealsUndo || performance.now() - ui.mealsUndo.perf < 600)) return;
     var dkAll = ui.mealDate || dateKey(), mAll = mealsForDate(dkAll, true), eat = btn.id === "mealAll";
     var ids = eat ? MEALS.map(function(x){ return x.id; }).filter(function(x){ return !mealOf(mAll, x).eaten; }) : ui.mealsUndo.ids;
-    ids.forEach(function(x){ var cur = mealOf(mAll, x); mAll[x] = mealEntry(eat, cur.note, cur.swapped); });
+    ids.forEach(function(x){ var cur = mealOf(mAll, x); mAll[x] = mealEntry(eat, cur.note, cur.option, x); });
     ui.mealsUndo = eat ? { day:dkAll, ids:ids, perf:performance.now() } : null;
     syncMealsToHistory(dkAll);
     render();
@@ -3079,7 +3128,7 @@ app.addEventListener("click", function(ev){
     var m = mealsForDate(dkMeal, true);
     var id = btn.closest("[data-meal]").dataset.meal;
     var st = mealOf(m, id);
-    m[id] = mealEntry(!st.eaten, st.note, st.swapped);
+    m[id] = mealEntry(!st.eaten, st.note, st.option, id);
     syncMealsToHistory(dkMeal);
     render();
     return;
@@ -3091,7 +3140,8 @@ app.addEventListener("click", function(ev){
     var mSwap = mealsForDate(dkSwap, true);
     var idSwap = btn.closest("[data-meal]").dataset.meal;
     var stSwap = mealOf(mSwap, idSwap);
-    mSwap[idSwap] = mealEntry(stSwap.eaten, stSwap.note, !stSwap.swapped);
+    var nextOpt = btn.dataset.opt || "";
+    mSwap[idSwap] = mealEntry(stSwap.eaten, stSwap.note, nextOpt ? nextOpt : !stSwap.swapped, idSwap);
     syncMealsToHistory(dkSwap);
     render();
     return;

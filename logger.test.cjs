@@ -1707,8 +1707,8 @@ check("Dinner chicken-and-rice swap toggle updates macros, daily totals, persist
   assert.match(await dinnerMacros(), /490 kcal[\s\S]*32 g P[\s\S]*47 g C[\s\S]*18 g F/);
   assert.match(await totals(), /0[\s\S]*\/ 2,025 kcal[\s\S]*0 g[\s\S]*\/ 131 g/);
 
-  // Toggle Dinner swap ON -> chicken & rice (520 kcal, 39 g P, 45 g C, 19 g F; daily target 2,055 / 138 / 237 / 60)
-  await p.locator('[data-meal="dinner"] [data-act="mealswap"]').click();
+  // Select Dinner Chicken & rice option (520 kcal, 39 g P, 45 g C, 19 g F; daily target 2,055 / 138 / 237 / 60)
+  await p.locator('[data-meal="dinner"] [data-act="mealswap"][data-opt="chicken"]').click();
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "Dinner swap button must not overflow");
   assert.match(await dinnerMacros(), /520 kcal[\s\S]*39 g P[\s\S]*45 g C[\s\S]*19 g F/);
   assert.match(await p.locator('[data-meal="dinner"] .items').innerText(), /105 g cooked chicken breast/);
@@ -1946,10 +1946,13 @@ test("44px minimum touch targets and zero horizontal overflow across 375px, 390p
     await p.locator('[data-act="pref"][data-k="showRir"]').click();
     await p.click('[data-act="closemodal"]');
 
-    // Check Dinner swap button >= 44px and zero overflow on Meals
+    // Check all Lunch (2) and Dinner (3) meal option pills >= 44px and zero overflow on Meals
     await tab(p, "meals");
-    const swapBox = await p.locator('[data-meal="dinner"] [data-act="mealswap"]').boundingBox();
-    assert.ok(swapBox.height >= 44, `Dinner swap height ${swapBox.height} < 44 at ${vp.width}px`);
+    const mealOptHeights = await p.evaluate(() =>
+      [...document.querySelectorAll('[data-act="mealswap"]')].map(b => b.getBoundingClientRect().height)
+    );
+    assert.equal(mealOptHeights.length, 5, `Expected 5 meal option pills (2 Lunch + 3 Dinner), got ${mealOptHeights.length}`);
+    assert.ok(mealOptHeights.every(h => h >= 44), `Meal option pill height < 44 at ${vp.width}px: ${mealOptHeights}`);
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `Meals overflow at ${vp.width}px`);
   }
   assert.deepEqual(errors, []);
@@ -2298,7 +2301,8 @@ test("v11 3D form mapping covers all 78 Plan 4 exercises and swaps with zero eag
   // Every Plan 4 exercise + swap must map cleanly to a valid clipId with MIT shares in form3d.js
   const form3dSrc = fs.readFileSync(__dirname + "/form3d.js", "utf8");
   const swSrc = fs.readFileSync(__dirname + "/sw.js", "utf8");
-  assert.match(swSrc, /CACHE\s*=\s*PREFIX\s*\+\s*"v11"/);
+  assert.match(swSrc, /CACHE\s*=\s*PREFIX\s*\+\s*"v12"/);
+  assert.match(swSrc, /MEDIA_CACHE\s*=\s*PREFIX\s*\+\s*"3d-v2\.0\.0"/);
   assert.match(swSrc, /"\.\/form3d\.js"/);
   assert.match(swSrc, /talktofit-3d-exercises@v2\.0\.0\/data\//);
   assert.match(swSrc, /three@0\.188\.0\//);
@@ -2496,4 +2500,178 @@ test("v11 Form modal offline fallback and zero horizontal overflow at 375/390/43
   }
   assert.deepEqual(errors, []);
 });
+
+test("v12 Lunch (2 options) and Dinner (3 options) whole-egg alternatives update ingredients, macros, totals, persistence, and exports", async t => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  p.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+
+  await p.addInitScript(() => {
+    window.__copied = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: txt => { window.__copied.push(txt); return Promise.resolve(); } }
+    });
+  });
+
+  await p.goto(url);
+  await at(p, "2026-06-15T12:00:00Z");
+  await p.reload();
+  await tab(p, "meals");
+
+  const totals = () => p.innerText("#macroTotals");
+  const lunchItems = () => p.locator('[data-meal="lunch"] .items').innerText();
+  const lunchMacros = () => p.locator('[data-meal="lunch"] .meal-macros').innerText();
+  const dinnerItems = () => p.locator('[data-meal="dinner"] .items').innerText();
+  const dinnerMacros = () => p.locator('[data-meal="dinner"] .meal-macros').innerText();
+
+  // Default state: Lunch = Chicken & rice (670/44/83/17), Dinner = Eggs + whites (490/32/47/18), Daily = 2,025/131/239/59
+  assert.equal(await p.locator('[data-meal="lunch"] [data-act="mealswap"]').count(), 2);
+  assert.equal(await p.locator('[data-meal="dinner"] [data-act="mealswap"]').count(), 3);
+  assert.equal(await p.locator('[data-meal="lunch"] [data-opt="chicken"]').getAttribute("aria-pressed"), "true");
+  assert.equal(await p.locator('[data-meal="dinner"] [data-opt="eggs_whites"]').getAttribute("aria-pressed"), "true");
+  assert.match(await lunchMacros(), /670 kcal[\s\S]*44 g P[\s\S]*83 g C[\s\S]*17 g F/);
+  assert.match(await dinnerMacros(), /490 kcal[\s\S]*32 g P[\s\S]*47 g C[\s\S]*18 g F/);
+  assert.match(await totals(), /0[\s\S]*\/ 2,025 kcal[\s\S]*0 g[\s\S]*\/ 131 g[\s\S]*0 g[\s\S]*\/ 239 g[\s\S]*0 g[\s\S]*\/ 59 g/);
+
+  // Switch Dinner -> Whole eggs only (530/32/47/22 -> Daily 2,065/131/239/63)
+  await p.locator('[data-meal="dinner"] [data-opt="whole_eggs"]').click();
+  assert.equal(await p.locator('[data-meal="dinner"] [data-opt="whole_eggs"]').getAttribute("aria-pressed"), "true");
+  assert.equal(await p.locator('[data-meal="dinner"] [data-opt="eggs_whites"]').getAttribute("aria-pressed"), "false");
+  assert.match(await dinnerItems(), /4 whole eggs, light spray \/ non-stick pan \(no oil needed\)/);
+  assert.match(await dinnerMacros(), /530 kcal[\s\S]*32 g P[\s\S]*47 g C[\s\S]*22 g F/);
+  assert.match(await totals(), /0[\s\S]*\/ 2,065 kcal[\s\S]*0 g[\s\S]*\/ 131 g[\s\S]*0 g[\s\S]*\/ 239 g[\s\S]*0 g[\s\S]*\/ 63 g/);
+  assert.match(await p.locator(".meal-prog .foot-note").innerText(), /non-stick spray/);
+
+  // Switch Dinner -> Chicken & rice (520/39/45/19 -> Daily 2,055/138/237/60)
+  await p.locator('[data-meal="dinner"] [data-opt="chicken"]').click();
+  assert.equal(await p.locator('[data-meal="dinner"] [data-opt="chicken"]').getAttribute("aria-pressed"), "true");
+  assert.match(await dinnerItems(), /105 g cooked chicken breast/);
+  assert.match(await dinnerMacros(), /520 kcal[\s\S]*39 g P[\s\S]*45 g C[\s\S]*19 g F/);
+  assert.match(await totals(), /0[\s\S]*\/ 2,055 kcal[\s\S]*0 g[\s\S]*\/ 138 g[\s\S]*0 g[\s\S]*\/ 237 g[\s\S]*0 g[\s\S]*\/ 60 g/);
+
+  // Switch Dinner back -> Eggs + whites, then switch Lunch -> Whole eggs only (695/36/85/22 -> Daily 2,050/123/241/64)
+  await p.locator('[data-meal="dinner"] [data-opt="eggs_whites"]').click();
+  await p.locator('[data-meal="lunch"] [data-opt="whole_eggs"]').click();
+  assert.equal(await p.locator('[data-meal="lunch"] [data-opt="whole_eggs"]').getAttribute("aria-pressed"), "true");
+  assert.match(await lunchItems(), /120 g cooked rice, 4 whole eggs, 250 g vegetables \(200 g if McCain peas & carrots\), light spray \/ non-stick pan \(no oil needed\), 140 g peeled banana/);
+  assert.match(await lunchMacros(), /695 kcal[\s\S]*36 g P[\s\S]*85 g C[\s\S]*22 g F/);
+  assert.match(await totals(), /0[\s\S]*\/ 2,050 kcal[\s\S]*0 g[\s\S]*\/ 123 g[\s\S]*0 g[\s\S]*\/ 241 g[\s\S]*0 g[\s\S]*\/ 64 g/);
+
+  // Switch BOTH Lunch and Dinner -> Whole eggs only (Daily 2,090/123/241/68)
+  await p.locator('[data-meal="dinner"] [data-opt="whole_eggs"]').click();
+  assert.match(await totals(), /0[\s\S]*\/ 2,090 kcal[\s\S]*0 g[\s\S]*\/ 123 g[\s\S]*0 g[\s\S]*\/ 241 g[\s\S]*0 g[\s\S]*\/ 68 g/);
+
+  // Tick all 4 meals -> eaten totals match 2,090/123/241/68 and persist across reload
+  await p.click("#mealAll");
+  assert.match(await totals(), /2,090[\s\S]*\/ 2,090 kcal[\s\S]*123 g[\s\S]*\/ 123 g[\s\S]*241 g[\s\S]*\/ 241 g[\s\S]*68 g[\s\S]*\/ 68 g/);
+
+  await p.reload();
+  await tab(p, "meals");
+  const savedDay = (await read(p)).mealsByDate["2026-06-15"];
+  assert.equal(savedDay.lunch.option, "whole_eggs");
+  assert.equal(savedDay.dinner.option, "whole_eggs");
+  assert.equal(await p.locator('[data-meal="lunch"] [data-opt="whole_eggs"]').getAttribute("aria-pressed"), "true");
+  assert.equal(await p.locator('[data-meal="dinner"] [data-opt="whole_eggs"]').getAttribute("aria-pressed"), "true");
+  assert.match(await totals(), /2,090[\s\S]*\/ 2,090 kcal[\s\S]*123 g[\s\S]*\/ 123 g[\s\S]*241 g[\s\S]*\/ 241 g[\s\S]*68 g[\s\S]*\/ 68 g/);
+
+  // Previous day stays independent on default options
+  await p.click("#mealPrev");
+  assert.equal(await p.locator('[data-meal="lunch"] [data-opt="chicken"]').getAttribute("aria-pressed"), "true");
+  assert.equal(await p.locator('[data-meal="dinner"] [data-opt="eggs_whites"]').getAttribute("aria-pressed"), "true");
+  assert.match(await totals(), /0[\s\S]*\/ 2,025 kcal/);
+  await p.click("#mealNext");
+
+  // Exported Summary text includes "(whole eggs only)" for BOTH Lunch and Dinner
+  await tab(p, "summary");
+  const summaryTxt = await p.innerText("#logPre");
+  assert.match(summaryTxt, /- Lunch \(whole eggs only\): eaten/);
+  assert.match(summaryTxt, /- Dinner \(whole eggs only\): eaten/);
+
+  // Exported mealsDayText via History rest-day Copy button also includes "(whole eggs only)"
+  await tab(p, "history");
+  await p.locator('[data-act="copymeal"][data-d="2026-06-15"]').click();
+  const copied = await p.evaluate(() => window.__copied[window.__copied.length - 1] || "");
+  assert.match(copied, /- Lunch \(whole eggs only\): eaten/);
+  assert.match(copied, /- Dinner \(whole eggs only\): eaten/);
+
+  // Zero horizontal overflow and >=44px pills at 375px, 390px, and 430px
+  await tab(p, "meals");
+  for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 430, height: 932 }]) {
+    await p.setViewportSize(vp);
+    const checkVp = await p.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+      heights: [...document.querySelectorAll('[data-act="mealswap"]')].map(b => b.getBoundingClientRect().height)
+    }));
+    assert.equal(checkVp.overflow, false, `Meals overflow at ${vp.width}px`);
+    assert.equal(checkVp.heights.length, 5);
+    assert.ok(checkVp.heights.every(h => h >= 44), `Meal option button < 44px at ${vp.width}px: ${checkVp.heights}`);
+  }
+
+  assert.deepEqual(errors, []);
+});
+
+test("v12 backward compatibility maps legacy swapped:true to chicken and swapped:false/unset to default, including backup restore", async t => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  t.after(() => context.close());
+  const p = await context.newPage();
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  p.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+
+  await p.goto(url);
+  await at(p, "2026-06-16T12:00:00Z");
+  await p.reload();
+  await tab(p, "meals");
+
+  // Seed legacy localStorage state (swapped: true on 2026-06-16, swapped: false on 2026-06-15)
+  await p.evaluate(k => {
+    const cur = JSON.parse(localStorage.getItem(k));
+    cur.mealsByDate = {
+      "2026-06-16": { dinner: { eaten: true, note: "crispy", swapped: true } },
+      "2026-06-15": { dinner: { eaten: true, note: "", swapped: false } }
+    };
+    localStorage.setItem(k, JSON.stringify(cur));
+  }, key);
+
+  await p.reload();
+  await tab(p, "meals");
+
+  // 2026-06-16: legacy swapped:true -> Dinner Chicken & rice active (520 kcal, 39 g P)
+  assert.equal(await p.locator('[data-meal="dinner"] [data-opt="chicken"]').getAttribute("aria-pressed"), "true");
+  assert.match(await p.locator('[data-meal="dinner"] .meal-macros').innerText(), /520 kcal[\s\S]*39 g P[\s\S]*45 g C[\s\S]*19 g F/);
+  assert.match(await p.innerText("#macroTotals"), /520[\s\S]*\/ 2,055 kcal[\s\S]*39 g[\s\S]*\/ 138 g/);
+
+  // Summary log still formats legacy swapped:true as "(chicken & rice swap)"
+  await tab(p, "summary");
+  assert.match(await p.innerText("#logPre"), /- Dinner \(chicken & rice swap\): eaten — crispy/);
+
+  // 2026-06-15: legacy swapped:false -> Dinner Eggs + whites active (490 kcal, 32 g P)
+  await tab(p, "meals");
+  await p.click("#mealPrev");
+  assert.equal(await p.locator('[data-meal="dinner"] [data-opt="eggs_whites"]').getAttribute("aria-pressed"), "true");
+  assert.match(await p.locator('[data-meal="dinner"] .meal-macros').innerText(), /490 kcal[\s\S]*32 g P[\s\S]*47 g C[\s\S]*18 g F/);
+  assert.match(await p.innerText("#macroTotals"), /490[\s\S]*\/ 2,025 kcal/);
+
+  // Backup import accepts both legacy swapped:true and new option:"whole_eggs"
+  const backupJson = await p.evaluate(k => {
+    const d = JSON.parse(localStorage.getItem(k));
+    d.mealsByDate["2026-06-16"].lunch = { eaten: true, note: "", option: "whole_eggs" };
+    return JSON.stringify(d);
+  }, key);
+  await tab(p, "history");
+  await p.setInputFiles("#importFile", { name: "backup.json", mimeType: "application/json", buffer: Buffer.from(backupJson) });
+  await p.click("#importYes");
+  await tab(p, "meals");
+  await p.click("#mealToday");
+  assert.equal(await p.locator('[data-meal="lunch"] [data-opt="whole_eggs"]').getAttribute("aria-pressed"), "true");
+  assert.equal(await p.locator('[data-meal="dinner"] [data-opt="chicken"]').getAttribute("aria-pressed"), "true");
+  assert.match(await p.innerText("#macroTotals"), /1,215[\s\S]*\/ 2,080 kcal/);
+
+  assert.deepEqual(errors, []);
+});
+
 
